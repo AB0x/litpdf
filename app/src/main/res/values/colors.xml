@@ -1,0 +1,13 @@
+<resources>
+    <color name="bg">#F6F7F6</color>
+    <color name="desk">#DDE1DF</color>
+    <color name="bar">#FFFFFF</color>
+    <color name="ink">#17211E</color>
+    <color name="soft">#64706C</color>
+    <color name="line">#E2E7E4</color>
+    <color name="accent">#0B7A66</color>
+    <color name="accentSoft">#DCEFEA</color>
+    <color name="onAccent">#FFFFFF</color>
+    <color name="danger">#B3261E</color>
+    <color name="ic_bg">#0B7A66</color>
+</resources>
