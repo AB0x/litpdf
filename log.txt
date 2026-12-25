@@ -1,0 +1,7 @@
+Performing Streamed Install
+Success
+
+APK 188644
+== arabic made here
+['ة توزيع الكهرباء الرئيسية رقم 12 والتأريض']
+DONE
