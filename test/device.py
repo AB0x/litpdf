@@ -74,7 +74,7 @@ for f in os.listdir("samples"): push(f)
 sh(["push", "samples/stamp.jpg", "/sdcard/Pictures/stamp.jpg"])
 say(sh(["install", "-r", "app/build/outputs/apk/release/app-release.apk"], 200)); say("APK", os.path.getsize("app/build/outputs/apk/release/app-release.apk"))
 sh("settings put system pointer_location 0; content call --uri content://media --method scan_volume --arg external_primary")
-sh("wm size"); time.sleep(3)
+sh("settings put global hide_error_dialogs 1"); tap("Wait", tries=1); time.sleep(20)
 
 @test("home")
 def _():
