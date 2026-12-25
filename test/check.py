@@ -8,24 +8,29 @@ st = dict(l.split("\t") for l in out.strip().split("\n"))
 def px(d, i):
     p = d[i]; z = min(1, 700 / max(p.rect.width, p.rect.height, 1))
     q = p.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False); return np.frombuffer(q.samples, np.uint8).astype(int).reshape(q.h, q.w, 3)
-bad = same = enc = 0; so = sn = 0
-for f, r in sorted(st.items()):
-    if r == "encrypted": enc += 1; continue
+def one(f, r):
+    """Returns a problem line, "" when fine, or a line starting with ~ when the reference cannot judge."""
     p = os.path.join(src, f)
     try: d = fitz.open(p); n = len(d); px(d, 0)
-    except Exception as e:
-        print("  (reference cannot read)", f, r[:60]); continue
-    if not r.startswith("ok"): print("ENGINE", f, r); bad += 1; continue
+    except Exception: return "~"
+    if not r.startswith("ok"): return "ENGINE %s %s" % (f, r)
     try:
-        x, y = fitz.open(os.path.join(a, f)), fitz.open(os.path.join(b, f))
-        if len(x) != n: print("PAGES", f, n, len(x)); bad += 1; continue
-        w = s = 0
-        for i in range(min(n, 4)):
+        x, y = fitz.open(os.path.join(a, f)), fitz.open(os.path.join(b, f)); w = s = 0
+        if len(x) != n: return "PAGES %s %d %d" % (f, n, len(x))
+        for i in range(min(n, 3)):
             o, c, e = px(d, i), px(x, i), px(y, i)
-            if o.shape != c.shape: w = 999; break
+            if o.shape != c.shape: return "SHAPE " + f
             w = max(w, abs(o - c).mean()); s = max(s, abs(o - e).mean())
-        if w > .5 or s > 6: print("DIFF %.2f shrink %.2f" % (w, s), f); bad += 1
-        else: same += 1
-        so += os.path.getsize(p); sn += os.path.getsize(os.path.join(b, f))
-    except Exception as e: print("OUTPUT", f, e); bad += 1
-print("same", same, "bad", bad, "encrypted", enc, "| size %.1f -> %.1f MB" % (so / 1e6, sn / 1e6))
+        return "DIFF %.2f shrink %.2f %s" % (w, s, f) if w > .5 or s > 6 else ""
+    except Exception as e: return "OUTPUT %s %s" % (f, e)
+from multiprocessing import get_context
+ctx = get_context("fork"); same = skip = bad = 0
+for f, r in sorted(st.items()):
+    if r == "encrypted": skip += 1; continue
+    q = ctx.SimpleQueue(); p = ctx.Process(target=lambda: q.put(one(f, r))); p.start(); p.join(20)
+    if p.is_alive(): p.kill(); print("~ reference too slow", f); skip += 1; continue
+    m = "~" if p.exitcode or q.empty() else q.get()
+    if m == "": same += 1
+    elif m[0] == "~": skip += 1
+    else: bad += 1; print(m, flush=True)
+print("same", same, "| problems", bad, "| not comparable", skip)

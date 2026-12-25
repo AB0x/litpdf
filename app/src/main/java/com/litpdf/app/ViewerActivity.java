@@ -539,7 +539,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             int[] cs = mode == PdfView.MARK ? MARKS : COLORS;
             swatches(cs, mode == PdfView.MARK ? view.markColor : view.color, c -> { if (mode == PdfView.MARK) view.markColor = c; else view.color = c; });
             if (mode == PdfView.PEN) for (float w : new float[]{1, 2, 4}) {
-                TextView t = Ui.button(this, "●", false, null); t.setTextSize(w == 1 ? 6 : w == 2 ? 11 : 18); t.setPadding(0, 0, 0, 0); t.setIncludeFontPadding(false);
+                TextView t = Ui.button(this, "●", false, null); t.setTextSize(w == 1 ? 9 : w == 2 ? 16 : 26); t.setPadding(0, 0, 0, 0); t.setIncludeFontPadding(false);
                 t.setContentDescription(w == 1 ? "Thin" : w == 2 ? "Medium" : "Thick");
                 t.setAlpha(view.stroke == w ? 1 : .5f);
                 t.setOnClickListener(x -> { view.stroke = w; ViewGroup g = (ViewGroup) x.getParent(); for (int i = 0; i < g.getChildCount(); i++) if (g.getChildAt(i) instanceof TextView) g.getChildAt(i).setAlpha(g.getChildAt(i) == x ? 1 : .5f); });

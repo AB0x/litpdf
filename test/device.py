@@ -55,6 +55,8 @@ def back(n=1):
 def drag(a, b, c, d, ms=500): sh(f"input swipe {a} {b} {c} {d} {ms}"); time.sleep(1)
 def test(name):
     def w(f):
+        only = re.search(r"\[only (.*?)\]", os.environ.get("MSG", ""))
+        if only and only.group(1) not in name: return
         say("==", name)
         try: f()
         except Exception as e: say("ERROR", name, repr(e))
@@ -114,6 +116,13 @@ def _():
 def _():
     open_("Arabic.pdf"); tap("Select"); drag(960, 630, 640, 630); shot("ar-select"); tap("Replace", wait=2); shot("ar-dialog"); tap("Replace", wait=2, last=True); shot("ar-placed")
     tap("Done", wait=4); tap("Save to this file", wait=4); sh(["pull", f"{D}/Arabic.pdf", f"{out}/arabic.pdf"])
+@test("arabic made here")
+def _():
+    sh(f"appops set {P} MANAGE_EXTERNAL_STORAGE allow")
+    sh(f"am start -W -n {P}/.MakeActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT 'عربي' --es android.intent.extra.TEXT 'لوحة توزيع الكهرباء الرئيسية رقم 12 والتأريض'"); time.sleep(6); shot("ar2")
+    tap("Select"); drag(960, 640, 300, 640); shot("ar2-select"); tap("Replace", wait=2); say([n["text"] for n in nodes() if n["class"].endswith("EditText")]); tap("Replace", wait=2, last=True); shot("ar2-placed")
+    back(); tap("Discard"); tap("Search"); 
+    sh(["pull", f"{D}/litPDF/عربي.pdf", f"{out}/ar2.pdf"])
 @test("shrink")
 def _():
     open_("Photos.pdf"); tap("Export"); shot("export"); tap("Make it smaller"); shot("shrink"); tap("Medium", wait=6); shot("shrink-result"); tap("Use it here", wait=3); shot("shrink-used"); tap("Save"); tap("Save to this file", wait=4); sh(["pull", f"{D}/Photos.pdf", f"{out}/shrunk.pdf"])
