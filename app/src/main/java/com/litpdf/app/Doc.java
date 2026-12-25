@@ -121,6 +121,22 @@ final class Doc {
         }
     }
 
+    /** A page as one screen-wide picture, with its size in points. */
+    static final class Picture { Bitmap b; int page, forWidth; float w, h; }
+    static Picture picture(PdfRenderer r, int page, int vw) {
+        try (PdfRenderer.Page p = r.openPage(page)) {
+            Picture o = new Picture(); o.page = page; o.forWidth = vw; o.w = p.getWidth(); o.h = p.getHeight();
+            double fh = vw * (double) o.h / o.w, s = PdfView.baseScale(vw, fh);
+            o.b = Bitmap.createBitmap(Math.max(1, (int) Math.round(vw * s)), Math.max(1, (int) Math.round(fh * s)), Bitmap.Config.ARGB_8888);
+            o.b.eraseColor(0xffffffff);
+            p.render(o.b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            o.b.prepareToDraw();
+            return o;
+        } catch (RuntimeException | OutOfMemoryError e) { android.util.Log.w("litPDF", "page " + page, e); return null; }
+    }
+    /** The first page to show, drawn while the screen is still being laid out. */
+    Picture early;
+
     /** Draws a page into part of a bitmap. scale is pixels per point; x, y is where its corner lands. */
     static void draw(PdfRenderer r, int page, Bitmap b, float scaleX, float scaleY, float x, float y, Rect clip, boolean print) {
         try (PdfRenderer.Page p = r.openPage(page)) {

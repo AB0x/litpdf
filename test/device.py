@@ -26,9 +26,30 @@ def shot(n):
     with open(f"{out}/{step:02d}-{n}.png", "wb") as f: f.write(subprocess.run(["adb", "exec-out", "screencap -p"], capture_output=True).stdout)
 def logcat(): return sh(["logcat", "-d", "-s", "litPDF:*", "AndroidRuntime:E", "libc:F"])
 def open_(f, cold=True, wait=3):
-    if cold: sh(f"am force-stop {P}"); time.sleep(1)
+    if cold: sh("input keyevent 3"); sh(f"am force-stop {P}"); time.sleep(1)
     sh(["logcat", "-c"]); sh(f"am start -W -n {P}/.ViewerActivity --es path '{D}/{f}'"); time.sleep(wait)
     return re.findall(r"litPDF *: (.*)", logcat())
+def fingers(paths, steps=14):
+    """Real multi-touch: each path is (x0, y0, x1, y1) in pixels."""
+    global TOUCH
+    if not TOUCH:
+        for b in sh("getevent -p").split("add device")[1:]:
+            m = re.search(r"0035 .*max (\d+)", b)
+            if m and "0036" in b: TOUCH = (re.search(r"/dev/input/event\d+", b).group(), int(m.group(1)), int(re.search(r"0036 .*max (\d+)", b).group(1))); break
+        w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]); TOUCH += (w, h); say("touch", TOUCH)
+    d, mx, my, w, h = TOUCH; L = []; e = lambda a, b, c: L.append(f"sendevent {d} {a} {b} {c}")
+    for s in range(steps + 1):
+        for i, (a, b, c, k) in enumerate(paths):
+            e(3, 47, i)
+            if s == 0: e(3, 57, i + 10); e(3, 58, 50)
+            e(3, 53, int((a + (c - a) * s / steps) * mx / w)); e(3, 54, int((b + (k - b) * s / steps) * my / h))
+        if s == 0: e(1, 330, 1)
+        e(0, 0, 0)
+    for i in range(len(paths)): e(3, 47, i); e(3, 57, 4294967295)
+    e(1, 330, 0); e(0, 0, 0); return "\n".join(L)
+TOUCH = None
+def gesture(*g):
+    open("/tmp/g.sh", "w").write("\n".join(g)); sh(["push", "/tmp/g.sh", "/data/local/tmp/g.sh"]); say(sh("sh /data/local/tmp/g.sh")); time.sleep(2.5)
 def back(n=1):
     for _ in range(n): sh("input keyevent 4"); time.sleep(.8)
 def drag(a, b, c, d, ms=500): sh(f"input swipe {a} {b} {c} {d} {ms}"); time.sleep(1)
@@ -70,8 +91,8 @@ def _():
     for _ in range(6): sh("input swipe 540 1800 540 500 120"); time.sleep(.5)
     shot("scrolled"); g = sh(f"dumpsys gfxinfo {P}"); say(re.findall(r"(?:Janky frames|50th|90th|95th).*", g)[:4])
     say(re.findall(r"TOTAL PSS.*", sh(f"dumpsys meminfo {P}")))
-    for k in range(3):
-        sh("input tap 540 1100 & input tap 540 1100"); time.sleep(3); shot("zoomed")
+    sh(["root"]); time.sleep(4); one = fingers([(300, 700, 300, 700)], 1); gesture(one, "sleep 0.06", one); shot("double-tap"); gesture(one, "sleep 0.06", one); shot("double-tap-back")
+    gesture(fingers([(500, 1000, 200, 500), (600, 1100, 900, 1700)])); shot("pinch-in"); sh("input swipe 800 1200 300 900 300"); time.sleep(2); shot("zoom-pan"); gesture(fingers([(200, 500, 500, 1000), (900, 1700, 600, 1100)])); shot("pinch-out")
     open_("Report 300 pages.pdf"); tap((540, 1100)); shot("bars-hidden"); tap((540, 1100))
     tap("More"); shot("more"); tap("Go to page"); sh("input text 150"); tap("Go"); time.sleep(1); shot("page150")
 @test("search and select")
@@ -91,7 +112,7 @@ def _():
     tap("Undo"); shot("undone"); tap("Done", wait=4); shot("baked"); tap("Save to this file", wait=4); shot("saved"); sh(["pull", f"{D}/Photos.pdf", f"{out}/edited.pdf"])
 @test("arabic")
 def _():
-    open_("Arabic.pdf"); tap("Select"); drag(1040, 420, 560, 420); shot("ar-select"); tap("Replace", wait=2); shot("ar-dialog"); tap("Replace", wait=2, last=True); shot("ar-placed")
+    open_("Arabic.pdf"); tap("Select"); drag(960, 630, 640, 630); shot("ar-select"); tap("Replace", wait=2); shot("ar-dialog"); tap("Replace", wait=2, last=True); shot("ar-placed")
     tap("Done", wait=4); tap("Save to this file", wait=4); sh(["pull", f"{D}/Arabic.pdf", f"{out}/arabic.pdf"])
 @test("shrink")
 def _():
@@ -109,7 +130,7 @@ def _():
     tap("Export"); tap("Save pages as pictures"); tap("This page, JPG", wait=6); say(sh("ls -l /sdcard/Pictures/litPDF"))
 @test("pages")
 def _():
-    open_("Report 300 pages.pdf"); tap("Pages", wait=3); shot("pages"); tap("2", long=True); tap("3"); shot("pages-chosen"); tap("Delete", wait=5); shot("pages-deleted")
+    open_("Report 300 pages.pdf"); tap("More"); tap("Go to page"); sh("input text 1"); tap("Go"); tap("Pages", wait=3); shot("pages"); tap("2", long=True); tap("3"); shot("pages-chosen"); tap("Delete", wait=5); shot("pages-deleted")
     tap("Pages", wait=2); tap("1", long=True); tap("Rotate", wait=5); shot("pages-rotated"); back(); shot("unsaved"); tap("Save"); tap("Save to this file", wait=5); sh(["pull", f"{D}/Report 300 pages.pdf", f"{out}/pages.pdf"])
 @test("locked and broken")
 def _():
@@ -121,7 +142,7 @@ def _():
     tap("File actions"); tap("Duplicate", wait=2); tap("File actions"); tap("Share", wait=3); shot("share"); back(); tap("File actions"); tap("Delete"); shot("delete"); tap("Delete", wait=2, last=True); shot("deleted"); say(sh(f"ls -l {D}"))
 @test("picture and dark")
 def _():
-    sh("cmd uimode night yes"); open_("Locked.pdf"); back(2); open_("Photos.pdf"); shot("dark"); tap("Edit"); tap("Picture", wait=4); shot("picker"); tap("stamp.jpg", False, wait=4); shot("picture"); tap("Done", wait=4); tap("Save to this file", wait=4); shot("picture-saved"); sh(["pull", f"{D}/Photos.pdf", f"{out}/picture.pdf"])
+    sh("cmd uimode night yes"); open_("Locked.pdf"); back(2); open_("Photos.pdf"); shot("dark"); tap("Edit"); tap("Picture", wait=4); shot("picker"); tap("Photo taken", False, wait=4, last=True); shot("picture"); tap("Done", wait=4); tap("Save to this file", wait=4); shot("picture-saved"); sh(["pull", f"{D}/Photos.pdf", f"{out}/picture.pdf"])
     sh("cmd uimode night no"); sh("settings put system user_rotation 1; settings put system accelerometer_rotation 0"); time.sleep(3); shot("landscape"); sh("settings put system user_rotation 0"); time.sleep(1)
 @test("make from other apps")
 def _():
@@ -133,6 +154,7 @@ def _():
     say(sh(f"ls -l {D}/litPDF"))
 @test("print to litPDF")
 def _():
+    sh(f"pm grant {P} android.permission.POST_NOTIFICATIONS")
     open_("Arabic.pdf"); tap("Export"); tap("Print", wait=6); shot("print-1"); say([(n["text"], n["content-desc"], n["resource-id"], n["bounds"]) for n in nodes() if n["text"] or n["content-desc"]])
     if not where("litPDF"):
         for t in ("Select a printer", "Save as PDF"):
@@ -144,7 +166,7 @@ def _():
 @test("merge from Files")
 def _():
     sh("am start -a android.intent.action.VIEW -t vnd.android.document/directory -d content://com.android.externalstorage.documents/document/primary%3ADocuments"); time.sleep(5); shot("files-app")
-    tap("Arabic.pdf", long=True); tap("Photos.pdf"); shot("files-chosen"); tap("Share", wait=4); shot("files-share"); tap("Make PDF", wait=8); shot("merged"); say(sh(f"ls -l {D}/litPDF"))
+    tap("List view"); tap("Arabic.pdf", long=True); tap("Report 300 pages.pdf"); shot("files-chosen"); tap("Share", wait=4); shot("files-share"); tap("Make PDF", wait=8); shot("merged"); say(sh(f"ls -l {D}/litPDF"))
 @test("home help")
 def _():
     sh(f"am force-stop {P}"); sh(f"am start -W -n {P}/.HomeActivity"); time.sleep(2); tap("Make PDFs from other apps"); shot("help"); back(); tap("Recent"); shot("recent")

@@ -575,8 +575,53 @@ public final class Pdf {
         }
     }
 
+    /** Undoes text encodings (ASCII85, hex) that some programs wrap around binary data; they add 25% or more. */
+    private static Stream peel(Stream s) {
+        try {
+            List<String> f = filters(s.dict);
+            byte[] d = null; int n = 0;
+            while (n < f.size()) {
+                String k = f.get(n);
+                boolean a85 = k.equals("ASCII85Decode") || k.equals("A85");
+                if (!a85 && !k.equals("ASCIIHexDecode") && !k.equals("AHx")) break;
+                byte[] in = d == null ? s.raw() : d;
+                ByteArrayOutputStream o = new ByteArrayOutputStream(in.length);
+                long v = 0; int c = 0;
+                for (byte b : in) {
+                    int x = b & 255;
+                    if (Parser.ws(x)) continue;
+                    if (x == '~' || x == '>' && !a85) break;
+                    if (a85) {
+                        if (x == 'z' && c == 0) { o.write(0); o.write(0); o.write(0); o.write(0); continue; }
+                        if (x < '!' || x > 'u') return s;
+                        v = v * 85 + x - '!';
+                        if (++c == 5) { for (int i = 24; i >= 0; i -= 8) o.write((int) (v >> i)); v = 0; c = 0; }
+                    } else {
+                        int h = Character.digit(x, 16); if (h < 0) return s;
+                        v = v * 16 + h;
+                        if (++c == 2) { o.write((int) v); v = 0; c = 0; }
+                    }
+                }
+                if (c > 0) {
+                    if (a85) { for (int i = c; i < 5; i++) v = v * 85 + 84; for (int i = 0; i < c - 1; i++) o.write((int) (v >> (24 - 8 * i))); }
+                    else o.write((int) v << 4);
+                }
+                d = o.toByteArray(); n++;
+            }
+            if (d == null) return s;
+            Dict nd = new Dict(s.dict); nd.remove("Length"); nd.remove("Filter");
+            Object p = resolve(nd.remove("DecodeParms"));
+            List<Object> rest = new ArrayList<>(), ps = new ArrayList<>();
+            for (int i = n; i < f.size(); i++) { rest.add(new Name(f.get(i))); ps.add(p instanceof List && i < ((List<?>) p).size() ? ((List<?>) p).get(i) : null); }
+            if (rest.size() == 1) { nd.put("Filter", rest.get(0)); if (ps.get(0) != null) nd.put("DecodeParms", ps.get(0)); }
+            else if (!rest.isEmpty()) { nd.put("Filter", rest); if (p instanceof List) nd.put("DecodeParms", ps); }
+            return new Stream(nd, d);
+        } catch (RuntimeException e) { return s; }
+    }
+
     /** Decoded data, or null when the filter is one we do not read. */
     static InputStream decoded(Stream s) {
+        s = peel(s);
         List<String> f = filters(s.dict);
         if (f.isEmpty()) return s.open();
         if (f.size() > 1 || !(f.get(0).equals("FlateDecode") || f.get(0).equals("Fl"))) return null;
@@ -1056,6 +1101,7 @@ public final class Pdf {
             if (o instanceof Stream) {
                 Stream s = (Stream) o;
                 if (codec != null) {
+                    if (!s.dict.containsKey("F")) s = peel(s);
                     if (is(s.dict.get("Subtype"), "Image")) {
                         if (s.dict.get("SMask") instanceof Ref) w.masks.add((Ref) s.dict.get("SMask"));
                         Double in = r.doc == this ? inches.get(r.num) : null;

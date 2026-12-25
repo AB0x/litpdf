@@ -217,11 +217,14 @@ final class PdfView extends View {
     // ------------------------------------------------------------ rendering jobs
 
     private final Runnable again = this::requestJob;
-    private float baseScale(int p) { double w = getWidth(), h = pageH(p); return (float) Math.min(1, Math.min(Math.sqrt(MAX_BASE / (w * h)), 4096 / Math.max(w, h))); }
+    static double baseScale(double w, double h) { return Math.min(1, Math.min(Math.sqrt(MAX_BASE / (w * h)), 4096 / Math.max(w, h))); }
+    private float baseScale(int p) { return (float) baseScale(getWidth(), pageH(p)); }
 
     void requestJob() {
         main.removeCallbacks(again);
-        if (busy || doc == null || top == null || getWidth() == 0 || doc.isClosed()) return;
+        if (doc == null || top == null || getWidth() == 0 || doc.isClosed()) return;
+        if (doc.early != null) { Doc.Picture o = doc.early; doc.early = null; if (o.forWidth == getWidth()) { keep(o); invalidate(); } }
+        if (busy) return;
         int a = pageAt(sy), b = pageAt(sy + getHeight());
         // The page nearest the middle first, then its neighbours.
         int mid = pageAt(sy + getHeight() / 2.0);
@@ -244,31 +247,20 @@ final class PdfView extends View {
         busy = true;
         final int g = gen; final Doc d = doc; final int vw = getWidth();
         Doc.IO.post(() -> {
-            Bitmap b = null; float w = 0, h = 0; long t = SystemClock.uptimeMillis();
-            if (!d.isClosed()) try (PdfRenderer.Page p = d.r.openPage(i)) {
-                w = p.getWidth(); h = p.getHeight();
-                double fh = vw * (double) h / w, s = Math.min(1, Math.min(Math.sqrt(MAX_BASE / (vw * fh)), 4096 / Math.max(vw, fh)));
-                b = Bitmap.createBitmap(Math.max(1, (int) Math.round(vw * s)), Math.max(1, (int) Math.round(fh * s)), Bitmap.Config.ARGB_8888);
-                b.eraseColor(0xffffffff);
-                p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                b.prepareToDraw();
-            } catch (RuntimeException | OutOfMemoryError e) { Log.w("litPDF", "page " + i, e); b = null; }
-            final Bitmap fb = b; final float fw = w, fh = h; final long took = SystemClock.uptimeMillis() - t;
+            final Doc.Picture o = d.isClosed() ? null : Doc.picture(d.r, i, vw);
             main.postAtFrontOfQueue(() -> {
                 busy = false;
                 if (g != gen) { requestJob(); return; }
-                if (fb == null) failedPage = i;
-                else {
-                    if (vw == getWidth()) {
-                        size(i, fw, fh);
-                        base.put(i, fb); baseBytes += fb.getAllocationByteCount();
-                        for (Iterator<Map.Entry<Integer, Bitmap>> it = base.entrySet().iterator(); baseBytes > budget && base.size() > 4 && it.hasNext(); ) { baseBytes -= it.next().getValue().getAllocationByteCount(); it.remove(); }
-                    }
-                    if (first) { first = false; Log.i("litPDF", "first page rendered in " + took + " ms"); if (host != null) host.firstPage(); }
-                }
+                if (o == null) failedPage = i; else if (vw == getWidth()) keep(o);
                 invalidate(); requestJob();
             });
         });
+    }
+    private void keep(Doc.Picture o) {
+        size(o.page, o.w, o.h);
+        base.put(o.page, o.b); baseBytes += o.b.getAllocationByteCount();
+        for (Iterator<Map.Entry<Integer, Bitmap>> it = base.entrySet().iterator(); baseBytes > budget && base.size() > 4 && it.hasNext(); ) { baseBytes -= it.next().getValue().getAllocationByteCount(); it.remove(); }
+        if (first) { first = false; if (host != null) host.firstPage(); }
     }
 
     /** Learns a page's true size, keeping what is on screen where it is. */

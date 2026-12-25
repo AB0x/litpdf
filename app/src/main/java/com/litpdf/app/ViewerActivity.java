@@ -84,7 +84,9 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             Doc d = null; Throwable e = null; String n = null;
             try {
                 n = file != null ? file.getName() : Doc.name(this, uri);
+                int from = page >= 0 ? page : Store.page(this, id);
                 d = work != null ? Doc.open(work, null) : file != null ? Doc.open(file, password) : Doc.open(this, uri, password);
+                d.early = Doc.picture(d.r, Math.min(from, d.count - 1), getResources().getDisplayMetrics().widthPixels);
             } catch (Throwable t) { e = t; }
             Log.i("litPDF", "file ready " + (SystemClock.elapsedRealtime() - started) + " ms");
             final Doc fd = d; final Throwable fe = e; final String fn = n;
@@ -322,7 +324,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
     private boolean writable() { return file != null ? file.canWrite() : uri != null && checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
 
     private void saveSheet() {
-        Ui.Sheet s = new Ui.Sheet(this, "Save changes", null);
+        Ui.Sheet s = new Ui.Sheet(this, "Save changes", password != null ? "The saved file will open without a password." : null);
         if (writable()) s.row(R.drawable.ic_save, "Save to this file", name, this::saveHere);
         s.row(R.drawable.ic_file, "Save as a new file", "The original stays as it was", () -> saveAs(null));
         s.d.setOnCancelListener(x -> afterSave = null);
@@ -537,10 +539,11 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             int[] cs = mode == PdfView.MARK ? MARKS : COLORS;
             swatches(cs, mode == PdfView.MARK ? view.markColor : view.color, c -> { if (mode == PdfView.MARK) view.markColor = c; else view.color = c; });
             if (mode == PdfView.PEN) for (float w : new float[]{1, 2, 4}) {
-                TextView t = Ui.button(this, w == 1 ? "Thin" : w == 2 ? "Medium" : "Thick", false, null); t.setTextSize(13); t.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), Ui.dp(this, 10), Ui.dp(this, 8));
+                TextView t = Ui.button(this, "●", false, null); t.setTextSize(w == 1 ? 6 : w == 2 ? 11 : 18); t.setPadding(0, 0, 0, 0); t.setIncludeFontPadding(false);
+                t.setContentDescription(w == 1 ? "Thin" : w == 2 ? "Medium" : "Thick");
                 t.setAlpha(view.stroke == w ? 1 : .5f);
                 t.setOnClickListener(x -> { view.stroke = w; ViewGroup g = (ViewGroup) x.getParent(); for (int i = 0; i < g.getChildCount(); i++) if (g.getChildAt(i) instanceof TextView) g.getChildAt(i).setAlpha(g.getChildAt(i) == x ? 1 : .5f); });
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.setMarginStart(Ui.dp(this, 6)); options.addView(t, p);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Ui.dp(this, 34), Ui.dp(this, 34)); p.setMarginStart(Ui.dp(this, 5)); options.addView(t, p);
             }
         }
     }
