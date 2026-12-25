@@ -8,6 +8,7 @@ A light, fast PDF app for Android 10 and newer.
 - **Files**: recent list and every PDF on the phone; search, sort, share, rename, move, duplicate, delete
 - **Edit**: text, pictures, pen, highlight, cover, replace words; rotate, delete and extract pages
 - **Export**: save as, make smaller (lower picture resolution), turn text pages into image pages, pages as JPG or PNG
+- **From other apps**: litPDF is a printer, so Excel, Word or a browser can print straight to a PDF; the Share menu turns pictures and text into PDFs and merges several PDFs
 - **Screenshot**: drag a box on the page and it is drawn again in high resolution
 
 ## How it stays light

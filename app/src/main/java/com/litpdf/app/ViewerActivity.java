@@ -136,7 +136,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         top = new LinearLayout(this); top.setOrientation(LinearLayout.VERTICAL); top.setBackgroundColor(getColor(R.color.bar)); top.setElevation(Ui.dp(this, 3)); top.setClickable(true);
         topRow = new LinearLayout(this); topRow.setGravity(Gravity.CENTER_VERTICAL); topRow.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
         top.addView(topRow, -1, Ui.dp(this, 56));
-        title = Ui.text(this, "", 16, R.color.ink); title.setTypeface(Ui.medium()); title.setSingleLine(); title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        title = Ui.text(this, "", 16, R.color.ink); title.setTypeface(Ui.medium()); title.setSingleLine(); title.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START); title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         count = Ui.text(this, " ", 12.5f, R.color.soft);
         root.addView(top, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
@@ -481,7 +481,10 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             for (RectF b : h.boxes) { RectF g = new RectF(b); g.inset(-.6f, -.6f); view.els.add(box(El.COVER, h.page, g, back)); }
             if (!t.trim().isEmpty()) {
                 El e = new El(El.TEXT, h.page); e.text = t; e.x = all.left; e.size = Math.max(4, one.height() * .86f);
-                e.fitText(Math.max(all.width() + 2, view.pageWidth(h.page) - all.left - 4)); e.y = all.top + (one.height() - e.h / Math.max(1, t.split("\n").length)) / 2;
+                boolean rtl = android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(t, 0, t.length());   // Arabic grows from the right edge
+                e.fitText(Math.max(all.width() + 2, rtl ? all.right - 4 : view.pageWidth(h.page) - all.left - 4));
+                if (rtl) e.x = all.right - e.w;
+                e.y = all.top + (one.height() - e.h / Math.max(1, t.split("\n").length)) / 2;
                 view.els.add(e); view.mode(PdfView.MOVE); view.select(e);
             }
             changed(); view.invalidate();

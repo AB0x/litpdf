@@ -246,7 +246,7 @@ public final class HomeActivity extends Activity {
                 ImageView im = new ImageView(c); im.setScaleType(ImageView.ScaleType.CENTER_CROP); im.setBackground(Ui.round(getColor(R.color.line), Ui.dp(c, 6))); im.setClipToOutline(true);
                 l.addView(im, Ui.dp(c, 44), Ui.dp(c, 56));
                 LinearLayout t = new LinearLayout(c); t.setOrientation(LinearLayout.VERTICAL); t.setPadding(Ui.dp(c, 14), 0, Ui.dp(c, 6), 0);
-                TextView n = Ui.text(c, "", 16, R.color.ink); n.setMaxLines(2); n.setEllipsize(TextUtils.TruncateAt.MIDDLE); n.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+                TextView n = Ui.text(c, "", 16, R.color.ink); n.setMaxLines(2); n.setEllipsize(TextUtils.TruncateAt.MIDDLE); n.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG); n.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
                 TextView d = Ui.text(c, "", 13, R.color.soft); d.setSingleLine(); d.setEllipsize(TextUtils.TruncateAt.MIDDLE); d.setPadding(0, Ui.dp(c, 2), 0, 0);
                 t.addView(n); t.addView(d); l.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
                 l.addView(Ui.icon(c, R.drawable.ic_more, "File actions", null));
