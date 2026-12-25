@@ -58,6 +58,7 @@ public class CoreTest {
                         .ink(new float[]{20, 120, 60, 120, 60, 140}, 6, 4, 0x0000ff).overlay(open(a[4]), 0).done();
                     p.save(o, null); break;
                 }
+                case "merge": { java.util.List<Pdf> l = new java.util.ArrayList<>(); for (int i = 3; i < a.length; i++) l.add(open(a[i])); p.append(l); p.save(o, null); break; }
                 case "arrange": { p.arrange(new int[]{2, 0}, new int[]{90, 0}); p.save(o, null); break; }
                 case "images": {
                     Pdf.ImageWriter w = new Pdf.ImageWriter(o); byte[] j = Files.readAllBytes(Paths.get(a[3])); BufferedImage im = ImageIO.read(new File(a[3]));

@@ -86,6 +86,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
                 n = file != null ? file.getName() : Doc.name(this, uri);
                 d = work != null ? Doc.open(work, null) : file != null ? Doc.open(file, password) : Doc.open(this, uri, password);
             } catch (Throwable t) { e = t; }
+            Log.i("litPDF", "file ready " + (SystemClock.elapsedRealtime() - started) + " ms");
             final Doc fd = d; final Throwable fe = e; final String fn = n;
             final int start = page >= 0 ? page : Store.page(this, id);
             runOnUiThread(() -> {
@@ -147,6 +148,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         bottom.addOnLayoutChangeListener((v, l, t, r, bb, ol, ot, or, ob) -> pads());
         setContentView(root);
         readBars();
+        Log.i("litPDF", "screen built " + (SystemClock.elapsedRealtime() - started) + " ms");
     }
     private void pads() { if (!barsOff && top.getHeight() > 0) view.bars(top.getHeight(), bottom.getHeight()); }
 
@@ -197,6 +199,9 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         barsOff = !barsOff;
         top.animate().translationY(barsOff ? -top.getHeight() : 0).setDuration(160);
         bottom.animate().translationY(barsOff ? bottom.getHeight() : 0).setDuration(160);
+        if (Build.VERSION.SDK_INT >= 30 && root.getWindowInsetsController() != null) {
+            if (barsOff) root.getWindowInsetsController().hide(android.view.WindowInsets.Type.statusBars()); else root.getWindowInsetsController().show(android.view.WindowInsets.Type.statusBars());
+        }
     }
     @Override public void pageChanged(int p) { if (doc != null) count.setText((p + 1) + " of " + doc.count + (dirty ? "  ·  not saved" : "")); }
     @Override protected void onPause() {
@@ -239,8 +244,24 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         s.row(R.drawable.ic_shrink, "Make it smaller", "Lowers picture resolution, text stays text", this::shrinkSheet);
         s.row(R.drawable.ic_image, "Turn pages into images", "A PDF whose text can't be selected or edited", () -> flattenSheet(false));
         s.row(R.drawable.ic_pages, "Save pages as pictures", "JPG or PNG, into your photos", this::picturesSheet);
+        s.row(R.drawable.ic_print, "Print", null, this::print);
         s.row(R.drawable.ic_save, "Save as", "A copy under a new name or place", () -> saveAs(null));
         s.show();
+    }
+    private void print() {
+        Doc d = doc; String n = Ops.base(name) + ".pdf";
+        android.print.PrintAttributes at = new android.print.PrintAttributes.Builder().setMediaSize(d.w0 > d.h0 ? android.print.PrintAttributes.MediaSize.ISO_A4.asLandscape() : android.print.PrintAttributes.MediaSize.ISO_A4).build();
+        getSystemService(android.print.PrintManager.class).print(n, new android.print.PrintDocumentAdapter() {
+            @Override public void onLayout(android.print.PrintAttributes o, android.print.PrintAttributes w, android.os.CancellationSignal c, LayoutResultCallback cb, Bundle x) {
+                cb.onLayoutFinished(new android.print.PrintDocumentInfo.Builder(n).setContentType(android.print.PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).setPageCount(d.count).build(), false);
+            }
+            @Override public void onWrite(android.print.PageRange[] p, android.os.ParcelFileDescriptor fd, android.os.CancellationSignal c, WriteResultCallback cb) {
+                new Thread(() -> {
+                    try (OutputStream o = new FileOutputStream(fd.getFileDescriptor())) { d.copyTo(o); runOnUiThread(() -> cb.onWriteFinished(new android.print.PageRange[]{android.print.PageRange.ALL_PAGES})); }
+                    catch (IOException e) { runOnUiThread(() -> cb.onWriteFailed("Could not read this PDF")); }
+                }).start();
+            }
+        }, at);
     }
     private void shrinkSheet() {
         Ui.Sheet s = new Ui.Sheet(this, "Make it smaller", "Now " + Ui.size(doc.size) + ". Text and lines stay sharp; pictures lose detail.");

@@ -64,6 +64,7 @@ public final class HomeActivity extends Activity {
         LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL); head.setPadding(Ui.dp(this, 20), Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 6));
         TextView t = Ui.text(this, "litPDF", 26, R.color.ink); t.setTypeface(Ui.medium());
         head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(Ui.icon(this, R.drawable.ic_print, "Make PDFs from other apps", v -> MakeActivity.help(this)));
         head.addView(Ui.icon(this, R.drawable.ic_sort, "Sort", v -> sortSheet()));
         top.addView(head);
         find = Ui.field(this, "", false); find.setHint("Search files"); find.setHintTextColor(getColor(R.color.soft)); find.setSingleLine(); find.setTextSize(16);

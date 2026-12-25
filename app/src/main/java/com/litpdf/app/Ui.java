@@ -66,7 +66,7 @@ final class Ui {
         ImageView i = new ImageView(c);
         i.setImageResource(res);
         TextView t = text(c, label, 11, R.color.ink);
-        t.setMaxLines(1); t.setPadding(0, dp(c, 3), 0, 0);
+        t.setMaxLines(1); t.setGravity(Gravity.CENTER); t.setPadding(0, dp(c, 3), 0, 0);
         b.addView(i, dp(c, 24), dp(c, 24)); b.addView(t);
         b.setBackground(press(c, null, dp(c, 14)));
         b.setOnClickListener(l);
@@ -215,7 +215,7 @@ final class Ui {
         }
         void check() throws com.litpdf.core.Pdf.Cancelled { if (cancelled) throw new com.litpdf.core.Pdf.Cancelled(); }
     }
-    static <T> void work(Activity a, String title, Work<T> w, Done<T> done) {
+    static <T> Dialog work(Activity a, String title, Work<T> w, Done<T> done) {
         Sheet s = new Sheet(a, title, null);
         ProgressBar b = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         b.setIndeterminate(true);
@@ -237,6 +237,7 @@ final class Ui {
                 else done.got(fr);
             });
         }, "work").start();
+        return s.d;
     }
 
     /** Pads bars for the status and navigation areas. */

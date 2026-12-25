@@ -230,6 +230,24 @@ final class Ops {
         return u;
     }
 
+    /** Stores a finished PDF in Documents/litPDF, adds it to the recent list and returns its path. */
+    @SuppressWarnings("deprecation")
+    static String keep(Context c, File f, String base) throws IOException {
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, base + ".pdf");
+        v.put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOCUMENTS + "/litPDF");
+        Uri table = MediaStore.Files.getContentUri("external"), u = c.getContentResolver().insert(table, v);
+        if (u == null) throw new IOException("Could not create the file");
+        try { copy(f, c.getContentResolver().openOutputStream(u, "wt")); } catch (IOException e) { c.getContentResolver().delete(u, null, null); throw e; }
+        try (android.database.Cursor q = c.getContentResolver().query(u, new String[]{MediaStore.MediaColumns.DATA}, null, null, null)) {
+            if (q == null || !q.moveToFirst() || q.getString(0) == null) throw new IOException("Saved, but the file could not be found again");
+            String path = q.getString(0);
+            Store.opened(c, path, new File(path).getName(), f.length(), 0);
+            return path;
+        }
+    }
+
     static String clean(String name) {
         String n = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
         return n.isEmpty() || n.startsWith(".") ? "Document" + n : n;

@@ -26,3 +26,6 @@ c.save()
 subprocess.run(["qpdf", "--encrypt", "test", "own", "256", "--", f"{out}/Photos.pdf", f"{out}/Locked.pdf"], check=True)
 photo(900, 600, 9).save(f"{out}/stamp.jpg")
 open(f"{out}/Broken.pdf", "wb").write(b"%PDF-1.4 nothing here")
+
+import fitz
+d = fitz.open(); g = d.new_page(width=595, height=842); d[0].insert_htmlbox(fitz.Rect(60, 60, 535, 200), '<p dir="rtl" style="font-size:26px">لوحة توزيع الكهرباء</p>'); d[0].insert_text((60, 300), "English line", fontsize=20); d.save(f"{out}/Arabic.pdf")

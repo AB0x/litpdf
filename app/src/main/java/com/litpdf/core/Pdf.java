@@ -711,6 +711,21 @@ public final class Pdf {
         pages = now;
     }
 
+    /** Adds every page of the other files after this one's. */
+    public void append(List<Pdf> others) {
+        arrange(all(pages().size()), null);
+        Dict root = dict(trailer.get("Root"));
+        Object tr = root.get("Pages");
+        Dict tree = dict(tr);
+        List<Object> kids = new ArrayList<>((List<?>) tree.get("Kids"));
+        for (Pdf o : others) {
+            o.arrange(all(o.pages().size()), null);   // detaches its pages from their old tree
+            for (Page p : o.pages) { p.dict.put("Parent", tr); kids.add(new Ref(o, p.num)); }
+        }
+        tree.put("Kids", kids); tree.put("Count", (long) kids.size());
+    }
+    private static int[] all(int n) { int[] a = new int[n]; for (int i = 0; i < n; i++) a[i] = i; return a; }
+
     // ---------------------------------------------------------------- drawing on a page
 
     /** Adds content on top of a page. Coordinates are points from the top-left corner as displayed. */

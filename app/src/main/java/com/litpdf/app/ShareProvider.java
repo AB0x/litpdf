@@ -32,7 +32,8 @@ public final class ShareProvider extends ContentProvider {
     }
     @Override public String getType(Uri u) {
         String n = String.valueOf(u.getLastPathSegment());
-        return n.endsWith(".png") ? "image/png" : n.endsWith(".jpg") ? "image/jpeg" : "application/pdf";
+        return n.endsWith(".png") ? "image/png" : n.endsWith(".jpg") ? "image/jpeg" : n.endsWith(".pdf") ? "application/pdf"
+                : java.util.Objects.requireNonNullElse(android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(n.substring(n.lastIndexOf('.') + 1)), "application/octet-stream");
     }
     @Override public Cursor query(Uri u, String[] proj, String s, String[] a, String o) {
         File f;
