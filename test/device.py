@@ -124,6 +124,7 @@ def _():
     tap("Done", wait=4); tap("Save to this file", wait=4); shot("sched-saved"); sh(["pull", f"{D}/Schedule.pdf", f"{out}/schedule.pdf"])
 @test("copy part")
 def _():
+    sh(f"appops set {P} MANAGE_EXTERNAL_STORAGE allow")
     open_("Gallery.pdf"); tap("Edit"); tap("Copy"); shot("copy-tool"); tap((280, 750), wait=3); shot("copy-picture"); drag(620, 650, 850, 850); time.sleep(2); shot("copy-window"); tap("Paste", wait=2); shot("pasted"); drag(540, 1250, 700, 1500); shot("pasted-moved"); tap("Done", wait=4); tap("Save to this file", wait=4); sh(["pull", f"{D}/Gallery.pdf", f"{out}/pasted.pdf"])
 @test("edit")
 def _():

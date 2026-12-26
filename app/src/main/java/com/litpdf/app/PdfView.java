@@ -139,8 +139,11 @@ final class PdfView extends View {
         if (t == padTop && b == padBottom) return;
         boolean atTop = sy <= -padTop + 1;
         padTop = t; padBottom = b;
+        double was = sy;
         if (atTop) sy = -padTop;
-        clamp(); invalidate();
+        clamp();
+        if (frame != null) frame.offset(0, (float) (was - sy));   // the frame stays on what it framed
+        invalidate();
     }
     void night(boolean on) {
         night = on;
