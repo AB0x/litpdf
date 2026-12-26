@@ -107,6 +107,7 @@ def _():
     open_("Report 300 pages.pdf"); drag(400, 700, 400, 700, 1500); shot("long-press"); say("select bar shown:", bool(where("Copy")), "edit shown:", bool(where("Done")))
 @test("text direct")
 def _():
+    sh(f"appops set {P} MANAGE_EXTERNAL_STORAGE allow")
     open_("Schedule.pdf"); shot("sched"); tap("Edit"); drag(500, 1100, 500, 1100, 1500); say("typing after long press without tool:", bool(where("Finish typing")))
     tap("Text"); time.sleep(1); S = (1080 / 842); top = None
     x = nodes(); shot("text-tool")

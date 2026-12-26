@@ -114,11 +114,12 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             s.d.setOnCancelListener(x -> finish());
             return;
         }
-        String m = e instanceof SecurityException ? "This PDF is locked, or litPDF has no access to it." : e instanceof java.io.FileNotFoundException ? "The file is no longer there." : "This file is damaged or is not a PDF.";
+        boolean noAccess = file != null && Build.VERSION.SDK_INT >= 30 && !android.os.Environment.isExternalStorageManager();
+        String m = noAccess ? "litPDF does not have file access. Allow it on the home screen under On this phone." : e instanceof SecurityException ? "This PDF is locked, or litPDF has no access to it." : e instanceof java.io.FileNotFoundException ? "The file is no longer there." : "This file is damaged or is not a PDF.";
         Ui.Sheet s = new Ui.Sheet(this, "Cannot open this file", m).buttons("Close", (Runnable) this::finish);
         s.d.setOnCancelListener(x -> finish());
         s.show();
-        if (e instanceof java.io.FileNotFoundException) Store.moved(this, id, null, null);
+        if (!noAccess && e instanceof java.io.FileNotFoundException) Store.moved(this, id, null, null);
     }
     @Override public void firstPage() {
         long now = SystemClock.elapsedRealtime();
