@@ -579,7 +579,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
     /** Puts an editable copy exactly over the words that were tapped. */
     private void change(int page, com.litpdf.core.Content.Line l, float kx, float ky) {
         El e = new El(El.TEXT, page); String f = l.font.toLowerCase(java.util.Locale.ROOT);
-        e.text = l.readable ? l.text : ""; e.color = 0xff000000 | l.color; e.size = (float) l.size * ky; e.angle = (float) l.angle;
+        boolean most = l.unknown * 2 < l.text.length(); e.text = l.readable || most ? l.text : ""; e.color = 0xff000000 | l.color; e.size = (float) l.size * ky; e.angle = (float) l.angle;
         e.family = f.contains("courier") || f.contains("mono") || f.contains("consol") ? "monospace" : f.contains("narrow") || f.contains("cond") ? "sans-serif-condensed"
                 : (f.contains("times") || f.contains("serif") && !f.contains("sans") || f.contains("roman") || f.contains("georgia") || f.contains("cambria") || f.contains("garamond")) ? "serif" : "sans-serif";
         e.style = (f.contains("bold") || f.contains("black") || f.contains("heavy") ? android.graphics.Typeface.BOLD : 0) | (f.contains("italic") || f.contains("oblique") ? android.graphics.Typeface.ITALIC : 0);
@@ -592,7 +592,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         if (!e.text.isEmpty()) { e.fitText(100000); float w = e.w - e.size * .2f; if (w > 1) e.scaleX = Math.max(.7f, Math.min(1.35f, e.old[2] / w)); }   // match the width of the original font
         e.fitText(100000);
         view.add(e); type(e); was = e.text;
-        if (!l.readable) Ui.toast(this, "This font hides its letters, so type the words again");
+        if (!l.readable) Ui.toast(this, most ? "Some letters could not be read. Check the words." : "This font hides its letters, so type the words again");
     }
     private void type(El e) {
         typing = e; was = null; view.select(null);
@@ -611,7 +611,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         keys.requestFocus();
         keys.post(() -> { if (keys != null) getSystemService(InputMethodManager.class).showSoftInput(keys, 0); });
         root.requestApplyInsets();
-        root.postDelayed(() -> { if (typing == e) view.showBox(e.page, e.box()); }, 450);
+        root.postDelayed(() -> { if (typing == e) view.focus(e.page, e.box(), e.size, e.right); }, 450);
     }
     private void endTyping(boolean keep) {
         if (typing == null) return;
@@ -653,7 +653,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
     private void copyBar() {
         if (clip == null) { hint("Tap a picture, or drag a window over part of it"); return; }
         options.removeAllViews();
-        option("Paste on page", v -> {
+        option("Paste", v -> {
             float[] c = view.centre(); int p = (int) c[0]; float k = Math.min(1, Math.min(view.pageWidth(p) / clipW, view.pageHeight(p) / clipH));
             El e = new El(El.IMAGE, p); e.image = clip; e.w = clipW * k; e.h = clipH * k;
             e.x = Math.max(0, Math.min(c[1] - e.w / 2, view.pageWidth(p) - e.w)); e.y = Math.max(0, Math.min(c[2] - e.h / 2, view.pageHeight(p) - e.h));

@@ -609,6 +609,17 @@ final class PdfView extends View {
         if (x < sx + 20 * dp || x > sx + getWidth() - 20 * dp) sx = x - getWidth() / 2.0;
         moved();
     }
+    /** Brings a line being typed into view, zooming in when it would be too small to read. */
+    void focus(int page, RectF b, float size, boolean right) {
+        if (top == null) return;
+        scroller.forceFinished(true);
+        float px = size * scale(page), want = 15 * dp;
+        if (px < want) { zoom = Math.min(24, zoom * want / px); detail = null; }
+        float s = scale(page), room = getWidth() - 32 * dp; double x = b.left * s, w = b.width() * s;
+        sy = top[page] * zoom + b.centerY() * s - padTop - (getHeight() - padTop - padBottom) * .4;
+        if (px < want || x < sx || x + w > sx + getWidth()) sx = w > room ? (right ? x + w + 16 * dp - getWidth() : x - 16 * dp) : x + w / 2 - getWidth() / 2.0;
+        moved();
+    }
     boolean ready() { return top != null; }
     /** Screen-size pictures already made, for the page grid. */
     Bitmap cached(int page) { return base.get(page); }

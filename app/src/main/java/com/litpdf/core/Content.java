@@ -33,7 +33,7 @@ public final class Content {
     public static final class Line {
         /** Start of the baseline, length along it, letter height, clockwise angle in degrees. */
         public double x, y, len, size, angle; public String font = "", text = ""; public int color; public int[] ids;
-        /** All letters were understood. */ public boolean readable;
+        /** All letters were understood; when not, the unknown ones are left out of text. */ public boolean readable; public int unknown;
         /** The original can be taken out cleanly; when false it has to be covered. */ public boolean clean;
         /** The visible letters are part of a picture (scan with a text layer). */ public boolean hidden;
         /** Upright box around it: left, top, right, bottom. */ public double[] box;
@@ -278,7 +278,7 @@ public final class Content {
             String s = (String) x[2];
             if (was != null && s != null && s.equals(was[2]) && (Double) x[0] - (Double) was[0] < o.size * .12) continue;   // drawn twice to look bold
             was = x;
-            if (s == null) { o.readable = false; s = "\uFFFD"; }
+            if (s == null || s.equals("\uFFFD")) { o.readable = false; o.unknown++; last = Math.max(Double.isNaN(last) ? -1e9 : last, (Double) x[1]); continue; }
             if (!Double.isNaN(last) && (Double) x[0] - last > o.size * .17 && !s.trim().isEmpty() && !v.isEmpty() && !v.get(v.size() - 1).trim().isEmpty()) v.add(" ");
             last = Math.max(Double.isNaN(last) ? -1e9 : last, (Double) x[1]);
             if (s.isEmpty()) continue;

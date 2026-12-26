@@ -98,7 +98,7 @@ final class Reduce {
             pdf = d.parse(a, false); images = pdf.images((x, y) -> !bg.isShutdown());
             long sum = 0; double w = 0, lo = 1e9, hi = 0; int n = 0;
             for (Pdf.Image i : images) { sum += i.bytes; if (i.dpi > 0) { w += i.dpi * i.bytes; lo = Math.min(lo, i.dpi); hi = Math.max(hi, i.dpi); n++; } }
-            if (n == 0) t = "Now " + Ui.size(d.size) + ", " + d.count + (d.count == 1 ? " page" : " pages") + ", no pictures inside";
+            if (n == 0) t = "Now " + Ui.size(d.size) + ", " + d.count + (d.count == 1 ? " page" : " pages") + ", no pictures inside.\nIt is only text and lines, so there is no resolution to lower unless pages become images.";
             else {
                 top = (int) Math.round(hi);
                 t = "Now " + Ui.size(d.size) + ". " + n + (n == 1 ? " picture takes " : " pictures take ") + Ui.size(sum) + " of it.\nCurrent resolution: " + (hi - lo < hi * .08 ? Math.round(hi) + " dpi" : Math.round(w / Math.max(1, sum)) + " dpi on average (" + Math.round(lo) + " to " + Math.round(hi) + ")");
@@ -137,7 +137,7 @@ final class Reduce {
             size.setAlpha(1);
             if (fr < 0) { size.setText("Size unknown"); diff.setText(""); return; }
             size.setText("About " + Ui.size(fr));
-            long p = Math.round(100.0 * fr / d.size); diff.setText(p < 98 ? (100 - p) + "% smaller than now" : p <= 102 ? "About the same as now" : (p - 100) + "% larger than now");
+            long p = Math.round(100.0 * fr / d.size); diff.setText(p < 98 ? (100 - p) + "% smaller than now" : p <= 102 ? "About the same as now" : p < 300 ? (p - 100) + "% larger than now" : Math.round(p / 100.0) + " times larger than now");
             diff.setTextColor(a.getColor(p < 98 ? R.color.accent : R.color.danger));
         });
     }

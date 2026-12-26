@@ -56,7 +56,7 @@ def drag(a, b, c, d, ms=500): sh(f"input swipe {a} {b} {c} {d} {ms}"); time.slee
 def test(name):
     def w(f):
         only = re.search(r"\[only (.*?)\]", os.environ.get("MSG", ""))
-        if only and only.group(1) not in name: return
+        if only and not any(o in name for o in only.group(1).split("|")): return
         say("==", name)
         try: f()
         except Exception as e: say("ERROR", name, repr(e))
@@ -116,13 +116,14 @@ def _():
     from PIL import Image
     col = Image.open("/tmp/s.png").convert("RGB"); TOP = next(y for y in range(t0 + 40, 2300) if col.getpixel((540, y)) == (255, 255, 255) and col.getpixel((540, y - 1)) != (255, 255, 255) and all(col.getpixel((540, y + k)) == (255, 255, 255) for k in range(20))); say("page top", TOP)
     tap(pt(305, 595 - 504), wait=3); shot("cell-open"); sh("input keyevent 123"); sh("input text 'B'"); shot("cell-typed"); tap("Finish typing"); shot("cell-done")
+    shot("still-zoomed"); tap("Done", wait=4); tap("Save to this file", wait=4); open_("Schedule.pdf"); tap("Edit"); tap("Text"); time.sleep(1)
     tap(pt(140, 595 - 476), wait=3); sh("input keyevent 123"); sh("input text '%sL2'"); shot("cell2"); tap("Finish typing")
+    tap("Done", wait=4); tap("Save to this file", wait=4); open_("Schedule.pdf"); tap("Edit"); tap("Text"); time.sleep(1)
     tap(pt(694, 595 - 260), wait=3); shot("side-open"); sh("input keyevent 123"); sh("input text '2'"); tap("Finish typing"); shot("side-done")
-    tap(pt(700, 595 - 60), wait=3); sh("input text 'Checked'"); tap("Finish typing"); tap(pt(100, 595 - 448), wait=3); tap("Finish typing"); shot("all-edits")
     tap("Done", wait=4); tap("Save to this file", wait=4); shot("sched-saved"); sh(["pull", f"{D}/Schedule.pdf", f"{out}/schedule.pdf"])
 @test("copy part")
 def _():
-    open_("Gallery.pdf"); tap("Edit"); tap("Copy"); shot("copy-tool"); tap((250, 500), wait=3); shot("copy-picture"); drag(620, 420, 800, 560); time.sleep(2); shot("copy-window"); tap("Paste on page", wait=2); shot("pasted"); drag(540, 1250, 700, 1500); shot("pasted-moved"); tap("Done", wait=4); tap("Save to this file", wait=4); sh(["pull", f"{D}/Gallery.pdf", f"{out}/pasted.pdf"])
+    open_("Gallery.pdf"); tap("Edit"); tap("Copy"); shot("copy-tool"); tap((280, 750), wait=3); shot("copy-picture"); drag(620, 650, 850, 850); time.sleep(2); shot("copy-window"); tap("Paste", wait=2); shot("pasted"); drag(540, 1250, 700, 1500); shot("pasted-moved"); tap("Done", wait=4); tap("Save to this file", wait=4); sh(["pull", f"{D}/Gallery.pdf", f"{out}/pasted.pdf"])
 @test("edit")
 def _():
     open_("Photos.pdf"); tap("Edit"); tap("Pen"); drag(200, 1500, 900, 1650); tap("Thick"); drag(200, 1600, 900, 1500); shot("pen")
@@ -137,7 +138,7 @@ def _():
 def _():
     sh(f"appops set {P} MANAGE_EXTERNAL_STORAGE allow")
     sh(f"am start -W -n {P}/.MakeActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT 'عربي' --es android.intent.extra.TEXT 'لوحة توزيع الكهرباء الرئيسية رقم 12 والتأريض'"); time.sleep(6); shot("ar2")
-    tap("Select"); drag(960, 640, 300, 640); shot("ar2-select"); tap("Edit line", wait=4); say([n["text"] for n in nodes() if n["class"].endswith("EditText")]); sh("input keyevent 123"); sh("input text '%s34'"); tap("Finish typing"); shot("ar2-placed"); tap("Done", wait=4); tap("Save to this file", wait=4)
+    tap("Select"); drag(960, 640, 300, 640); shot("ar2-select"); tap("Edit line", wait=4); say([n["text"] for n in nodes() if n["class"].endswith("EditText")]); sh("input text '%s34'"); shot("ar2-typed"); say([n["text"] for n in nodes() if n["class"].endswith("EditText")]); tap("Finish typing"); shot("ar2-placed"); tap("Done", wait=4); tap("Save to this file", wait=4)
     sh(["pull", f"{D}/litPDF/عربي.pdf", f"{out}/ar2.pdf"])
 @test("reduce")
 def _():

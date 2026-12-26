@@ -78,7 +78,8 @@ final class El implements Cloneable {
     }
     /** Corners of the words being replaced. */
     double[] oldQuad() {
-        double a = Math.toRadians(angle), c = Math.cos(a), s = Math.sin(a), t = -old[3] * .92, d = old[3] * .24, l = -old[3] * .05, r = old[2] + old[3] * .05;
+        double a = Math.toRadians(angle), c = Math.cos(a), s = Math.sin(a), t = -old[3] * .92, d = old[3] * (right ? .42 : .24),   // Arabic reaches further down
+                 l = -old[3] * .05, r = old[2] + old[3] * .05;
         double[] u = {l, r, r, l}, v = {t, t, d, d}, q = new double[8];
         for (int i = 0; i < 4; i++) { q[i * 2] = old[0] + u[i] * c - v[i] * s; q[i * 2 + 1] = old[1] + u[i] * s + v[i] * c; }
         return q;
