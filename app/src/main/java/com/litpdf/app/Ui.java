@@ -241,10 +241,15 @@ final class Ui {
     }
 
     /** Pads bars for the status and navigation areas. */
-    static void insets(View root, View top, View bottom, Runnable changed) {
+    interface Lift { boolean on(); }
+    static void insets(View root, View top, View bottom, Runnable changed) { insets(root, top, bottom, changed, null); }
+    /** With lift, the bottom bar rides on top of the keyboard while it returns true. */
+    static void insets(View root, View top, View bottom, Runnable changed, Lift lift) {
         root.setOnApplyWindowInsetsListener((v, in) -> {
             top.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(), in.getSystemWindowInsetRight(), 0);
-            if (bottom != null) bottom.setPadding(in.getSystemWindowInsetLeft(), 0, in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+            int under = in.getSystemWindowInsetBottom();
+            if (lift != null && lift.on() && android.os.Build.VERSION.SDK_INT >= 30) under = Math.max(under, in.getInsets(android.view.WindowInsets.Type.ime()).bottom);
+            if (bottom != null) bottom.setPadding(in.getSystemWindowInsetLeft(), 0, in.getSystemWindowInsetRight(), under);
             if (changed != null) v.post(changed);
             return in;
         });

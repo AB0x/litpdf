@@ -102,36 +102,60 @@ def _():
     open_("Report 300 pages.pdf"); tap("Search"); sh("input text 'Section%s2'"); sh("input keyevent 66"); time.sleep(5); shot("search"); tap("Next"); tap("Next"); shot("search-next"); tap("Close search")
     tap("Select"); drag(140, 620, 800, 700); shot("selected"); tap("Highlight"); shot("select-highlight")
     tap("Done", wait=3); shot("save-sheet"); tap("Save as a new file", wait=3); shot("saf"); back(3)
-@test("replace text")
+@test("long press")
 def _():
-    open_("Photos.pdf"); drag(150, 390, 420, 390, 900); tap("Select"); drag(120, 395, 520, 395); shot("replace-1"); tap("Replace"); shot("replace-2")
-    sh("input keyevent --longpress 67"); sh("input keyevent 123"); sh("input text '%schecked'"); tap("Replace", wait=2, last=True); shot("replace-3")
+    open_("Report 300 pages.pdf"); drag(400, 700, 400, 700, 1500); shot("long-press"); say("select bar shown:", bool(where("Copy")), "edit shown:", bool(where("Done")))
+@test("text direct")
+def _():
+    open_("Schedule.pdf"); shot("sched"); tap("Edit"); drag(500, 1100, 500, 1100, 1500); say("typing after long press without tool:", bool(where("Finish typing")))
+    tap("Text"); time.sleep(1); S = (1080 / 842); top = None
+    x = nodes(); shot("text-tool")
+    def pt(px, py): return int(px * S), int(TOP + py * S)
+    H = 595 * S; t0 = next(int(re.findall(r"\d+", n["bounds"])[3]) for n in x if n["text"] == "1 of 1"); b0 = min(int(re.findall(r"\d+", n["bounds"])[1]) for n in x if n["content-desc"] == "Text"); TOP = None
+    im = subprocess.run(["adb", "exec-out", "screencap -p"], capture_output=True).stdout; open("/tmp/s.png", "wb").write(im)
+    from PIL import Image
+    col = Image.open("/tmp/s.png").convert("RGB"); TOP = next(y for y in range(t0 + 40, 2300) if col.getpixel((540, y)) == (255, 255, 255) and col.getpixel((540, y - 1)) != (255, 255, 255) and all(col.getpixel((540, y + k)) == (255, 255, 255) for k in range(20))); say("page top", TOP)
+    tap(pt(305, 595 - 504), wait=3); shot("cell-open"); sh("input keyevent 123"); sh("input text 'B'"); shot("cell-typed"); tap("Finish typing"); shot("cell-done")
+    tap(pt(140, 595 - 476), wait=3); sh("input keyevent 123"); sh("input text '%sL2'"); shot("cell2"); tap("Finish typing")
+    tap(pt(694, 595 - 260), wait=3); shot("side-open"); sh("input keyevent 123"); sh("input text '2'"); tap("Finish typing"); shot("side-done")
+    tap(pt(700, 595 - 60), wait=3); sh("input text 'Checked'"); tap("Finish typing"); tap(pt(100, 595 - 448), wait=3); tap("Finish typing"); shot("all-edits")
+    tap("Done", wait=4); tap("Save to this file", wait=4); shot("sched-saved"); sh(["pull", f"{D}/Schedule.pdf", f"{out}/schedule.pdf"])
+@test("copy part")
+def _():
+    open_("Gallery.pdf"); tap("Edit"); tap("Copy"); shot("copy-tool"); tap((250, 500), wait=3); shot("copy-picture"); drag(620, 420, 800, 560); time.sleep(2); shot("copy-window"); tap("Paste on page", wait=2); shot("pasted"); drag(540, 1250, 700, 1500); shot("pasted-moved"); tap("Done", wait=4); tap("Save to this file", wait=4); sh(["pull", f"{D}/Gallery.pdf", f"{out}/pasted.pdf"])
 @test("edit")
 def _():
     open_("Photos.pdf"); tap("Edit"); tap("Pen"); drag(200, 1500, 900, 1650); tap("Thick"); drag(200, 1600, 900, 1500); shot("pen")
     tap("Highlight"); drag(120, 380, 520, 430); tap("Cover"); drag(300, 700, 700, 900); shot("cover")
-    tap("Text"); tap((300, 1250), wait=2); sh("input text 'Approved%sby%sAlpha'"); shot("text-dialog"); tap("OK"); shot("text-placed"); drag(400, 1250, 500, 1330); shot("text-moved")
+    tap("Text"); tap((300, 1250), wait=3); sh("input text 'Approved%sby%sAlpha'"); shot("text-dialog"); tap("Finish typing"); shot("text-placed"); tap("Text"); drag(400, 1250, 500, 1330); shot("text-moved")
     tap("Undo"); shot("undone"); tap("Done", wait=4); shot("baked"); tap("Save to this file", wait=4); shot("saved"); sh(["pull", f"{D}/Photos.pdf", f"{out}/edited.pdf"])
 @test("arabic")
 def _():
-    open_("Arabic.pdf"); tap("Select"); drag(960, 630, 640, 630); shot("ar-select"); tap("Replace", wait=2); shot("ar-dialog"); tap("Replace", wait=2, last=True); shot("ar-placed")
+    open_("Arabic.pdf"); tap("Edit"); tap("Text"); tap((800, 630), wait=4); shot("ar-open"); say([n["text"] for n in nodes() if n["class"].endswith("EditText")]); sh("input keyevent 123"); sh("input text '%s12'"); shot("ar-typed"); tap("Finish typing")
     tap("Done", wait=4); tap("Save to this file", wait=4); sh(["pull", f"{D}/Arabic.pdf", f"{out}/arabic.pdf"])
 @test("arabic made here")
 def _():
     sh(f"appops set {P} MANAGE_EXTERNAL_STORAGE allow")
     sh(f"am start -W -n {P}/.MakeActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT 'عربي' --es android.intent.extra.TEXT 'لوحة توزيع الكهرباء الرئيسية رقم 12 والتأريض'"); time.sleep(6); shot("ar2")
-    tap("Select"); drag(960, 640, 300, 640); shot("ar2-select"); tap("Replace", wait=2); say([n["text"] for n in nodes() if n["class"].endswith("EditText")]); tap("Replace", wait=2, last=True); shot("ar2-placed")
-    back(); tap("Discard"); tap("Search"); 
+    tap("Select"); drag(960, 640, 300, 640); shot("ar2-select"); tap("Edit line", wait=4); say([n["text"] for n in nodes() if n["class"].endswith("EditText")]); sh("input keyevent 123"); sh("input text '%s34'"); tap("Finish typing"); shot("ar2-placed"); tap("Done", wait=4); tap("Save to this file", wait=4)
     sh(["pull", f"{D}/litPDF/عربي.pdf", f"{out}/ar2.pdf"])
-@test("shrink")
+@test("reduce")
 def _():
-    open_("Photos.pdf"); tap("Export"); shot("export"); tap("Make it smaller"); shot("shrink"); tap("Medium", wait=6); shot("shrink-result"); tap("Use it here", wait=3); shot("shrink-used"); tap("Save"); tap("Save to this file", wait=4); sh(["pull", f"{D}/Photos.pdf", f"{out}/shrunk.pdf"])
+    sh(["push", "samples/Gallery.pdf", f"{D}/Gallery.pdf"])
+    for f, o in (("Gallery.pdf", "small"), ("Odd.pdf", "odd"), ("Photos.pdf", "photos")):
+        open_(f); sh(["logcat", "-c"]); tap("Export"); tap("Reduce size", wait=7); shot("reduce-" + o); tap("72", wait=5); shot("reduce72-" + o); tap("Type a resolution"); sh("input keyevent 67 67 67 67"); sh("input text 120"); tap("Set", wait=5); shot("reduce120-" + o); tap("Reduce", wait=2, last=True)
+        for _ in range(20):
+            if where("Use it here"): break
+            time.sleep(1)
+        shot("reduced-" + o); say(f, re.findall(r"ESTIMATE.*", logcat())); tap("Use it here", wait=3); tap("Save"); tap("Save to this file", wait=4); sh(["pull", f"{D}/{f}", f"{out}/{o}.pdf"]); say("real", os.path.getsize(f"{out}/{o}.pdf"))
 @test("flatten")
 def _():
-    for f, o in (("Photos.pdf", "flat"), ("Drawing A1.pdf", "flatA1")):
-        open_(f); tap("Export"); tap("Turn pages into images"); shot("flatten"); t = time.time(); tap("150 dpi", wait=1)
-        while not where("Use it here") and time.time() - t < 60: pass
-        say(f, "seconds", round(time.time() - t, 1)); shot("flatten-result"); tap("Use it here", wait=3); tap("Save"); tap("Save to this file", wait=4); sh(["pull", f"{D}/{f}", f"{out}/{o}.pdf"])
+    for f, o in (("Report 300 pages.pdf", None), ("Drawing A1.pdf", "flatA1")):
+        open_(f); sh(["logcat", "-c"]); tap("Export"); tap("Turn pages into images", wait=9); shot("flatten"); tap("150", wait=6); shot("flatten-150"); say(f, re.findall(r"ESTIMATE.*", logcat()))
+        if not o: continue
+        tap("Convert", wait=1); t = time.time()
+        while not where("Use it here") and time.time() - t < 90: pass
+        shot("flatten-result"); tap("Use it here", wait=3); tap("Save"); tap("Save to this file", wait=4); sh(["pull", f"{D}/{f}", f"{out}/{o}.pdf"]); say("real", os.path.getsize(f"{out}/{o}.pdf"))
 @test("screenshot")
 def _():
     open_("Drawing A1.pdf"); tap("Screenshot"); shot("shot-1"); drag(300, 1000, 700, 1300); time.sleep(2); shot("shot-2"); tap("Save to photos", wait=3); say(sh("ls -l /sdcard/Pictures/litPDF"))
@@ -139,8 +163,8 @@ def _():
     tap("Export"); tap("Save pages as pictures"); tap("This page, JPG", wait=6); say(sh("ls -l /sdcard/Pictures/litPDF"))
 @test("pages")
 def _():
-    open_("Report 300 pages.pdf"); tap("More"); tap("Go to page"); sh("input text 1"); tap("Go"); tap("Pages", wait=3); shot("pages"); tap("2", long=True); tap("3"); shot("pages-chosen"); tap("Delete", wait=5); shot("pages-deleted")
-    tap("Pages", wait=2); tap("1", long=True); tap("Rotate", wait=5); shot("pages-rotated"); back(); shot("unsaved"); tap("Save"); tap("Save to this file", wait=5); sh(["pull", f"{D}/Report 300 pages.pdf", f"{out}/pages.pdf"])
+    open_("Report 300 pages.pdf"); tap("More"); tap("Go to page"); sh("input text 1"); tap("Go"); tap("Pages", wait=3); shot("pages"); tap("Choose pages"); tap("2"); tap("3"); shot("pages-chosen"); tap("Delete", wait=5); shot("pages-deleted")
+    tap("Pages", wait=2); tap("Choose pages"); tap("1"); tap("Rotate", wait=5); shot("pages-rotated"); back(); shot("unsaved"); tap("Save"); tap("Save to this file", wait=5); sh(["pull", f"{D}/Report 300 pages.pdf", f"{out}/pages.pdf"])
 @test("locked and broken")
 def _():
     open_("Locked.pdf"); shot("locked"); sh("input text test"); tap("Open", wait=3, last=True); shot("unlocked"); tap("Edit"); tap("Pen"); drag(200, 1500, 900, 1650); tap("Done", wait=4); shot("locked-edit")

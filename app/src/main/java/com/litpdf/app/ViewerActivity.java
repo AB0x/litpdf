@@ -145,7 +145,8 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         tools = new LinearLayout(this); tools.setPadding(Ui.dp(this, 6), Ui.dp(this, 5), Ui.dp(this, 6), Ui.dp(this, 5));
         bottom.addView(options, -1, -2); bottom.addView(tools, -1, -2);
         root.addView(bottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        Ui.insets(root, top, bottom, this::pads);
+        Ui.insets(root, top, bottom, this::pads, () -> typing != null);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         top.addOnLayoutChangeListener((v, l, t, r, bb, ol, ot, or, ob) -> pads());
         bottom.addOnLayoutChangeListener((v, l, t, r, bb, ol, ot, or, ob) -> pads());
         setContentView(root);
@@ -210,7 +211,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         super.onPause();
         if (doc != null && view.ready() && (file != null || keepable())) Store.opened(this, id, name, doc.size, view.page());
     }
-    @Override protected void onDestroy() { super.onDestroy(); searchRun++; if (doc != null) doc.close(); }
+    @Override protected void onDestroy() { super.onDestroy(); searchRun++; reader.shutdownNow(); if (doc != null) doc.close(); }
     @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (level >= TRIM_MEMORY_BACKGROUND && view != null) view.clearBitmaps(); }
     @Override protected void onResume() { super.onResume(); if (view != null) view.requestJob(); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); }
@@ -218,6 +219,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (find != null) { closeSearch(); return; }
+        if (typing != null) { endTyping(false); hintText(); return; }
         if (editing) {
             if (view.els.isEmpty()) readBars();
             else new Ui.Sheet(this, "Leave without keeping these edits?", null).buttons("Discard", (Runnable) () -> { view.els = new ArrayList<>(); readBars(); }, "Keep editing", null).show();
@@ -243,8 +245,8 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
 
     private void exportSheet() {
         Ui.Sheet s = new Ui.Sheet(this, "Export", Ui.size(doc.size));
-        s.row(R.drawable.ic_shrink, "Make it smaller", "Lowers picture resolution, text stays text", this::shrinkSheet);
-        s.row(R.drawable.ic_image, "Turn pages into images", "A PDF whose text can't be selected or edited", () -> flattenSheet(false));
+        s.row(R.drawable.ic_shrink, "Reduce size", "Choose the resolution and see the new size first", () -> reduce(false));
+        s.row(R.drawable.ic_image, "Turn pages into images", "A PDF whose text can't be selected or edited", () -> reduce(true));
         s.row(R.drawable.ic_pages, "Save pages as pictures", "JPG or PNG, into your photos", this::picturesSheet);
         s.row(R.drawable.ic_print, "Print", null, this::print);
         s.row(R.drawable.ic_save, "Save as", "A copy under a new name or place", () -> saveAs(null));
@@ -265,29 +267,10 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             }
         }, at);
     }
-    private void shrinkSheet() {
-        Ui.Sheet s = new Ui.Sheet(this, "Make it smaller", "Now " + Ui.size(doc.size) + ". Text and lines stay sharp; pictures lose detail.");
-        s.row(R.drawable.ic_shrink, "Light", "150 dpi, good for printing", () -> shrink(150, 78));
-        s.row(R.drawable.ic_shrink, "Medium", "110 dpi, good for screens", () -> shrink(110, 65));
-        s.row(R.drawable.ic_shrink, "Strong", "72 dpi, smallest", () -> shrink(72, 48));
-        s.show();
-    }
-    private void shrink(int dpi, int q) {
-        Doc d = doc;
-        Ui.work(this, "Making it smaller", j -> Ops.shrink(this, d, dpi, q, j), f -> {
-            if (f.length() >= d.size * .97) {
-                f.delete();
-                new Ui.Sheet(this, "Already compact", "The pictures in this PDF have little to give, so its size would stay near " + Ui.size(d.size) + ". Turning pages into images at a low resolution may still help.")
-                        .buttons("Close", null, "Try images", (Runnable) () -> flattenSheet(false)).show();
-            } else result(f, " small");
-        });
-    }
-    private void flattenSheet(boolean grey) {
-        Ui.Sheet s = new Ui.Sheet(this, "Turn pages into images", "Each page becomes a picture. Text can no longer be selected, searched or edited. Lower dpi gives a smaller file.");
-        s.row(R.drawable.ic_color, grey ? "Greyscale" : "Colour", "Tap to change", () -> flattenSheet(!grey));
-        int[] dpi = {100, 150, 200, 300}; String[] about = {"Smallest, for reading on screen", "Balanced", "Clear print", "Finest detail, largest file"};
-        for (int i = 0; i < 4; i++) { int k = dpi[i], q = i == 0 ? 60 : i == 1 ? 72 : 80; s.row(R.drawable.ic_image, k + " dpi", about[i], () -> { Doc d = doc; Ui.work(this, "Turning pages into images", j -> Ops.flatten(this, d, k, q, grey, j), f -> result(f, " images")); }); }
-        s.show();
+    private void reduce(boolean images) {
+        Doc d = doc; float[][] sizes = new float[d.count][];
+        for (int i = 0; i < d.count; i++) sizes[i] = new float[]{view.pageWidth(i), view.pageHeight(i)};
+        new Reduce(this, d, sizes, images, (flat, dpi, q, grey) -> Ui.work(this, flat ? "Turning pages into images" : "Reducing size", j -> flat ? Ops.flatten(this, d, dpi, q, grey, j) : Ops.shrink(this, d, dpi, q, j), f -> result(f, flat ? " images" : " small")));
     }
     private void picturesSheet() {
         int p = view.page(); Doc d = doc; String base = Ops.base(name);
@@ -446,7 +429,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             } catch (RuntimeException e) { Log.w("litPDF", "select", e); }
             runOnUiThread(() -> {
                 dragBusy = false;
-                if (isDestroyed() || editing || view.mode != PdfView.SELECT && view.mode != PdfView.VIEW) return;
+                if (isDestroyed() || editing || view.mode != PdfView.SELECT) return;
                 String text = t.toString().replace("\r\n", "\n").trim();
                 if (boxes.isEmpty() || text.isEmpty()) { view.marked = null; picked = null; if (q[5] == 1 && view.mode == PdfView.SELECT) hint("No selectable text there. This page may be an image."); }
                 else { view.marked = new PdfView.Hit((int) q[0], boxes); picked = text; if (q[5] == 1) selectBar(); }
@@ -457,12 +440,11 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
     }
     private void selectBar() {
         PdfView.Hit h = view.marked;
-        if (view.mode == PdfView.VIEW) { view.mode(PdfView.SELECT); view.marked = h; Ui.active((LinearLayout) tools.getChildAt(1), true); }
         options.removeAllViews();
         option("Copy", v -> { getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("text", picked)); if (Build.VERSION.SDK_INT < 33) Ui.toast(this, "Copied"); });
         option("Share", v -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, picked), null)));
         option("Highlight", v -> { editBars(); view.remember(); for (RectF b : h.boxes) view.els.add(box(El.MARK, h.page, b, view.markColor)); changed(); view.invalidate(); });
-        option("Replace", v -> replace(h));
+        option("Edit line", v -> { RectF b = h.boxes.get(0); editBars(); pickTool(tools.getChildAt(0), PdfView.TEXT); textAt(null, h.page, b.centerX(), b.centerY()); });
     }
     private void option(String s, View.OnClickListener l) {
         TextView b = Ui.button(this, s, false, l); b.setTextSize(14); b.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
@@ -471,30 +453,11 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
     }
     private static El box(int type, int page, RectF b, int color) { El e = new El(type, page); e.x = b.left; e.y = b.top; e.w = b.width(); e.h = b.height(); e.color = color; return e; }
 
-    /** Covers the chosen words with the page colour and puts new text in the same place. */
-    private void replace(PdfView.Hit h) {
-        RectF all = new RectF(h.boxes.get(0)), one = h.boxes.get(0);
-        for (RectF b : h.boxes) all.union(b);
-        Ui.ask(this, "Replace text", "The old words are covered, not erased. Turn pages into images to remove them for good.", picked, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE, "Replace", t -> {
-            int back = view.paper(h.page, one.left, one.centerY());
-            editBars(); view.remember();
-            for (RectF b : h.boxes) { RectF g = new RectF(b); g.inset(-.6f, -.6f); view.els.add(box(El.COVER, h.page, g, back)); }
-            if (!t.trim().isEmpty()) {
-                El e = new El(El.TEXT, h.page); e.text = t; e.x = all.left; e.size = Math.max(4, one.height() * .86f);
-                boolean rtl = android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(t, 0, t.length());   // Arabic grows from the right edge
-                e.fitText(Math.max(all.width() + 2, rtl ? all.right - 4 : view.pageWidth(h.page) - all.left - 4));
-                if (rtl) e.x = all.right - e.w;
-                e.y = all.top + (one.height() - e.h / Math.max(1, t.split("\n").length)) / 2;
-                view.els.add(e); view.mode(PdfView.MOVE); view.select(e);
-            }
-            changed(); view.invalidate();
-        });
-    }
-
     // ------------------------------------------------------------ screenshot
 
-    @Override public void shot(RectF content) {
-        view.capture(content, b -> {
+    @Override public void shot(int page, RectF content) {
+        if (view.mode == PdfView.COPY) { copied(page, content); return; }
+        view.capture(content, 99, b -> {
             if (b == null) { Ui.toast(this, "Could not take that picture"); view.clearFrame(); return; }
             Ui.Sheet s = new Ui.Sheet(this, "Screenshot", b.getWidth() + " × " + b.getHeight());
             ImageView i = new ImageView(this); i.setImageBitmap(b); i.setAdjustViewBounds(true); i.setMaxHeight(Ui.dp(this, 240)); i.setBackgroundColor(getColor(R.color.desk));
@@ -519,11 +482,12 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         TextView done = Ui.button(this, "Done", true, v -> finishEdit());
         done.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
         head(done);
-        tools.addView(Ui.tool(this, R.drawable.ic_text, "Text", v -> pickTool(v, PdfView.PLACE)));
+        tools.addView(Ui.tool(this, R.drawable.ic_text, "Text", v -> pickTool(v, PdfView.TEXT)));
         tools.addView(Ui.tool(this, R.drawable.ic_image, "Picture", v -> {
             pickTool(null, PdfView.MOVE);
             try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), PICTURE); } catch (android.content.ActivityNotFoundException e) { Ui.toast(this, "No picture picker on this phone"); }
         }));
+        tools.addView(Ui.tool(this, R.drawable.ic_window, "Copy", v -> pickTool(v, PdfView.COPY)));
         tools.addView(Ui.tool(this, R.drawable.ic_pen, "Pen", v -> pickTool(v, PdfView.PEN)));
         tools.addView(Ui.tool(this, R.drawable.ic_mark, "Highlight", v -> pickTool(v, PdfView.MARK)));
         tools.addView(Ui.tool(this, R.drawable.ic_cover, "Cover", v -> pickTool(v, PdfView.COVER)));
@@ -535,7 +499,8 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         view.mode(on ? mode : PdfView.MOVE);
         for (int i = 0; i < tools.getChildCount(); i++) Ui.active((LinearLayout) tools.getChildAt(i), on && tools.getChildAt(i) == v);
         if (!on) { selection(null); return; }
-        if (mode == PdfView.PLACE) hint("Tap where the text should go");
+        if (mode == PdfView.TEXT) { hintText(); Doc d = doc; int p = view.page(); reader.execute(() -> content(d, p)); }   // read ahead so the first tap answers at once
+        else if (mode == PdfView.COPY) copyBar();
         else if (mode == PdfView.COVER) hint("Drag over what you want to hide");
         else {
             hint(null);
@@ -569,24 +534,137 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         if (!editing || view.mode != PdfView.MOVE) return;
         options.removeAllViews();
         if (e == null) { hint(view.els.isEmpty() ? "Choose a tool. Two fingers move and zoom." : "Tap an item to move, resize or delete it"); return; }
-        if (e.type != El.IMAGE) swatches(e.type == El.MARK ? MARKS : COLORS, e.color, c -> { view.remember(); e.color = c; if (e.type == El.TEXT) e.relayout(); view.invalidate(); });
+        if (e.type != El.IMAGE) swatches(e.type == El.MARK ? MARKS : COLORS, e.color, c -> { view.remember(); e.color = c; if (e.type == El.TEXT) e.fitText(100000); view.invalidate(); });
         View gap = new View(this); options.addView(gap, new LinearLayout.LayoutParams(0, 1, 1));
-        if (e.type == El.TEXT) options.addView(Ui.icon(this, R.drawable.ic_edit, "Change words", v -> words(e.text, t -> { view.remember(); if (t.trim().isEmpty()) { view.remove(e); return; } e.text = t; e.fitText(view.pageWidth(e.page) - e.x); view.invalidate(); })));
+        if (e.type == El.TEXT) options.addView(Ui.icon(this, R.drawable.ic_edit, "Change words", v -> { pickTool(tools.getChildAt(0), PdfView.TEXT); textAt(e, e.page, 0, 0); }));
         options.addView(Ui.icon(this, R.drawable.ic_trash, "Delete item", v -> view.remove(e)));
     }
-    private void words(String s, Ui.Text t) { Ui.ask(this, "Text", null, s, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, "OK", t); }
 
-    @Override public void place(int page, float x, float y) {
-        words("", t -> {
-            pickTool(null, PdfView.MOVE);
-            if (t.trim().isEmpty()) return;
-            El e = new El(El.TEXT, page); e.text = t; e.color = view.color == 0xffffffff ? 0xff111111 : view.color;
-            e.size = Math.max(6, Math.min(400, view.visibleWidth(page) / 26));   // same size on screen whatever the zoom or paper size
-            e.x = x; e.fitText(view.pageWidth(page) * .95f);
-            e.x = Math.max(0, Math.min(x, view.pageWidth(page) - e.w)); e.y = Math.max(0, Math.min(y - e.size * .6f, view.pageHeight(page) - e.h));
-            view.add(e); view.select(e);
+    // ------------------------------------------------------------ typing on the page
+
+    private El typing; private String was;   // the untouched words of a line that was just opened
+    private EditText keys; private com.litpdf.core.Pdf reading; private Doc readingOf; private com.litpdf.core.Content content; private int contentPage; private int lookup;
+    private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    /** What the page draws, read on a background thread and kept for the next tap. */
+    private com.litpdf.core.Content content(Doc d, int page) {
+        try {
+            if (readingOf != d) { reading = d.parse(this, false); readingOf = d; content = null; }
+            if (content == null || contentPage != page) { content = reading.content(page, true); contentPage = page; }
+            return content;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) { Log.w("litPDF", "content", e); readingOf = null; return null; }
+    }
+
+    @Override public void textAt(El e, int page, float x, float y) {
+        endTyping(true);
+        if (e != null) { view.remember(); type(e); return; }
+        Doc d = doc; int run = ++lookup; float vw = view.pageWidth(page), vh = view.pageHeight(page), slack = view.visibleWidth(page) / 45;
+        hint("Reading the text…");
+        reader.execute(() -> {
+            com.litpdf.core.Content c = content(d, page); com.litpdf.core.Content.Line l = null; float kx = 1, ky = 1;
+            if (c != null) { com.litpdf.core.Pdf.Page p = reading.pages().get(page); kx = (float) (vw / p.w); ky = (float) (vh / p.h); l = c.lineAt(x / kx, y / ky, slack); }
+            final com.litpdf.core.Content.Line fl = l; final float fx = kx, fy = ky;
+            runOnUiThread(() -> {
+                if (isDestroyed() || run != lookup || d != doc || !editing || view.mode != PdfView.TEXT) return;
+                if (fl != null) change(page, fl, fx, fy); else fresh(page, x, y);
+            });
         });
     }
+    private void fresh(int page, float x, float y) {
+        El e = new El(El.TEXT, page); e.text = ""; e.color = view.color == 0xffffffff ? 0xff111111 : view.color;
+        e.size = Math.max(4, Math.min(400, view.visibleWidth(page) / 28));   // same size on screen whatever the zoom or paper size
+        e.anchored = true; e.ax = x; e.ay = y + e.size * .35f; e.fitText(100000);
+        view.add(e); type(e);
+    }
+    /** Puts an editable copy exactly over the words that were tapped. */
+    private void change(int page, com.litpdf.core.Content.Line l, float kx, float ky) {
+        El e = new El(El.TEXT, page); String f = l.font.toLowerCase(java.util.Locale.ROOT);
+        e.text = l.readable ? l.text : ""; e.color = 0xff000000 | l.color; e.size = (float) l.size * ky; e.angle = (float) l.angle;
+        e.family = f.contains("courier") || f.contains("mono") || f.contains("consol") ? "monospace" : f.contains("narrow") || f.contains("cond") ? "sans-serif-condensed"
+                : (f.contains("times") || f.contains("serif") && !f.contains("sans") || f.contains("roman") || f.contains("georgia") || f.contains("cambria") || f.contains("garamond")) ? "serif" : "sans-serif";
+        e.style = (f.contains("bold") || f.contains("black") || f.contains("heavy") ? android.graphics.Typeface.BOLD : 0) | (f.contains("italic") || f.contains("oblique") ? android.graphics.Typeface.ITALIC : 0);
+        e.erase = l.ids; e.clean = l.clean && !l.hidden;
+        e.old = new float[]{(float) l.x * kx, (float) l.y * ky, (float) l.len * kx, e.size};
+        e.paper = view.paper(page, (float) (l.box[0] * kx - 1), (float) ((l.box[1] + l.box[3]) / 2 * ky));
+        double a = Math.toRadians(l.angle);
+        e.anchored = true; e.right = !e.text.isEmpty() && android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(e.text, 0, e.text.length());
+        e.ax = e.old[0] + (e.right ? (float) (e.old[2] * Math.cos(a)) : 0); e.ay = e.old[1] + (e.right ? (float) (e.old[2] * Math.sin(a)) : 0);
+        if (!e.text.isEmpty()) { e.fitText(100000); float w = e.w - e.size * .2f; if (w > 1) e.scaleX = Math.max(.7f, Math.min(1.35f, e.old[2] / w)); }   // match the width of the original font
+        e.fitText(100000);
+        view.add(e); type(e); was = e.text;
+        if (!l.readable) Ui.toast(this, "This font hides its letters, so type the words again");
+    }
+    private void type(El e) {
+        typing = e; was = null; view.select(null);
+        options.removeAllViews(); tools.setVisibility(View.GONE);
+        keys = Ui.field(this, e.text, true); keys.setMinLines(1); keys.setMaxLines(4); keys.setHint(e.old != null ? "Empty removes the words" : "Type here"); keys.setHintTextColor(getColor(R.color.soft));
+        keys.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        options.addView(Ui.icon(this, R.drawable.ic_close, "Cancel typing", v -> endTyping(false)));
+        options.addView(keys, new LinearLayout.LayoutParams(0, -2, 1));
+        options.addView(Ui.icon(this, R.drawable.ic_check, "Finish typing", v -> { endTyping(true); hintText(); }));
+        keys.setSelection(keys.length());
+        keys.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(android.text.Editable s) { e.text = s.toString(); e.fitText(100000); view.invalidate(); }
+        });
+        keys.requestFocus();
+        keys.post(() -> { if (keys != null) getSystemService(InputMethodManager.class).showSoftInput(keys, 0); });
+        root.requestApplyInsets();
+        root.postDelayed(() -> { if (typing == e) view.showBox(e.page, e.box()); }, 450);
+    }
+    private void endTyping(boolean keep) {
+        if (typing == null) return;
+        El e = typing; typing = null;
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(keys.getWindowToken(), 0); keys = null;
+        options.removeAllViews(); tools.setVisibility(View.VISIBLE); root.requestApplyInsets();
+        if (!keep || e.text.equals(was) || e.text.trim().isEmpty() && e.old == null) view.undo();
+        view.invalidate();
+    }
+    private void hintText() { hint("Tap words to change them, or an empty spot to add text"); }
+
+    // ------------------------------------------------------------ copying part of a page
+
+    private Bitmap clip; private float clipW, clipH;
+
+    @Override public void pictureAt(int page, float x, float y) {
+        Doc d = doc; int run = ++lookup; float vw = view.pageWidth(page), vh = view.pageHeight(page);
+        reader.execute(() -> {
+            com.litpdf.core.Content c = content(d, page); RectF b = null;
+            if (c != null) {
+                com.litpdf.core.Pdf.Page p = reading.pages().get(page); float kx = (float) (vw / p.w), ky = (float) (vh / p.h);
+                for (com.litpdf.core.Content.Pic q : c.pics) { RectF r = new RectF((float) q.x * kx, (float) q.y * ky, (float) (q.x + q.w) * kx, (float) (q.y + q.h) * ky); if (r.contains(x, y) && (b == null || r.width() * r.height() <= b.width() * b.height())) b = r; }
+            }
+            final RectF fb = b;
+            runOnUiThread(() -> {
+                if (isDestroyed() || run != lookup || d != doc || view.mode != PdfView.COPY) return;
+                if (fb == null) { copyBar(); Ui.toast(this, "No picture there. Drag a window around what you want."); } else view.frame(page, fb);
+            });
+        });
+    }
+    private void copied(int page, RectF content) {
+        float pt = view.points(page);
+        view.capture(content, 300 / 72f * pt * Math.max(1, 200 / Math.max(content.width() * pt, content.height() * pt)), b -> {
+            if (b == null) { Ui.toast(this, "Could not copy that part"); return; }
+            clip = b; clipW = content.width() * pt; clipH = content.height() * pt;
+            copyBar();
+        });
+    }
+    private void copyBar() {
+        if (clip == null) { hint("Tap a picture, or drag a window over part of it"); return; }
+        options.removeAllViews();
+        option("Paste on page", v -> {
+            float[] c = view.centre(); int p = (int) c[0]; float k = Math.min(1, Math.min(view.pageWidth(p) / clipW, view.pageHeight(p) / clipH));
+            El e = new El(El.IMAGE, p); e.image = clip; e.w = clipW * k; e.h = clipH * k;
+            e.x = Math.max(0, Math.min(c[1] - e.w / 2, view.pageWidth(p) - e.w)); e.y = Math.max(0, Math.min(c[2] - e.h / 2, view.pageHeight(p) - e.h));
+            pickTool(null, PdfView.MOVE); view.add(e); view.select(e);
+        });
+        String n = Ops.base(name) + " part " + new java.text.SimpleDateFormat("HHmmss", java.util.Locale.ROOT).format(new java.util.Date());
+        option("Copy", v -> shotFile(clip, n, f -> { getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newUri(getContentResolver(), "picture", ShareProvider.uri(f))); if (Build.VERSION.SDK_INT < 33) Ui.toast(this, "Copied"); }));
+        option("Save", v -> Ui.work(this, "Saving", j -> Ops.savePicture(this, clip, n, true), u -> Ui.toast(this, "Saved to Pictures/litPDF")));
+        option("Share", v -> shotFile(clip, n, f -> Ops.send(this, Collections.singletonList(f), "image/png")));
+    }
+
     private void addPicture(Uri u) {
         Ui.work(this, "Adding picture", j -> ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), u), (d, info, src) -> {
             d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
@@ -603,6 +681,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
         });
     }
     private void finishEdit() {
+        endTyping(true);
         if (view.els.isEmpty()) { readBars(); return; }
         Doc d = doc; List<El> els = view.snapshot(); int p = view.page();
         Ui.work(this, "Adding to the PDF", j -> Ops.bake(this, d, els, j), f -> { afterLoad = this::saveSheet; use(f, p); });
@@ -613,7 +692,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
     private void pages() {
         if (doc == null) return;
         Doc d = doc; HashSet<Integer> sel = new HashSet<>();
-        Ui.Sheet s = new Ui.Sheet(this, "Pages", "Tap to open. Hold to choose pages.");
+        Ui.Sheet s = new Ui.Sheet(this, "Pages", "Tap a page to open it");
         TextView sub = (TextView) s.box.getChildAt(1);
         GridView g = new GridView(this); g.setNumColumns(3); int gap = Ui.dp(this, 10); g.setHorizontalSpacing(gap); g.setVerticalSpacing(gap); g.setSelector(android.R.color.transparent);
         LinearLayout act = new LinearLayout(this);
@@ -639,9 +718,11 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             }
         };
         g.setAdapter(a);
-        Runnable refresh = () -> { act.setVisibility(sel.isEmpty() ? View.GONE : View.VISIBLE); sub.setText(sel.isEmpty() ? "Tap to open. Hold to choose pages." : sel.size() + " chosen"); a.notifyDataSetChanged(); };
-        g.setOnItemClickListener((p, v, i, x) -> { if (sel.isEmpty()) { s.d.dismiss(); view.goTo(i, false); } else { if (!sel.remove(i)) sel.add(i); refresh.run(); } });
-        g.setOnItemLongClickListener((p, v, i, x) -> { if (!sel.remove(i)) sel.add(i); refresh.run(); return true; });
+        boolean[] choosing = {false};
+        Runnable refresh = () -> { act.setVisibility(sel.isEmpty() ? View.GONE : View.VISIBLE); sub.setText(sel.isEmpty() ? choosing[0] ? "Tap the pages to rotate, extract or delete" : "Tap a page to open it" : sel.size() + " chosen"); a.notifyDataSetChanged(); };
+        TextView choose = Ui.button(this, "Choose pages", false, null);
+        choose.setOnClickListener(v -> { choosing[0] = !choosing[0]; sel.clear(); choose.setText(choosing[0] ? "Cancel choosing" : "Choose pages"); refresh.run(); });
+        g.setOnItemClickListener((p, v, i, x) -> { if (!choosing[0]) { s.d.dismiss(); view.goTo(i, false); } else { if (!sel.remove(i)) sel.add(i); refresh.run(); } });
         s.box.addView(g, -1, Math.min(Ui.dp(this, 470), getResources().getDisplayMetrics().heightPixels * 55 / 100));
         g.setOnTouchListener((v, e) -> { v.getParent().requestDisallowInterceptTouchEvent(true); return false; });
         act.addView(Ui.tool(this, R.drawable.ic_rotate, "Rotate", v -> { s.d.dismiss(); int[] o = new int[d.count], t = new int[d.count]; for (int i = 0; i < d.count; i++) { o[i] = i; t[i] = sel.contains(i) ? 90 : 0; } arrange(d, o, t, view.page()); }));
@@ -651,7 +732,7 @@ public final class ViewerActivity extends Activity implements PdfView.Host {
             s.d.dismiss(); int[] o = new int[d.count - sel.size()]; int k = 0; for (int i = 0; i < d.count; i++) if (!sel.contains(i)) o[k++] = i;
             arrange(d, o, null, Math.min(view.page(), o.length - 1));
         }));
-        s.box.addView(act, -1, -2); act.setVisibility(View.GONE);
+        s.space(8); s.box.addView(act, -1, -2); act.setVisibility(View.GONE); s.box.addView(choose, -1, -2);
         s.show(); g.setSelection(Math.max(0, view.page() - 3));
     }
     private void arrange(Doc d, int[] order, int[] turn, int page) { Ui.work(this, "Updating pages", j -> Ops.arrange(this, d, order, turn, j), f -> { use(f, page); Ui.toast(this, "Press Save to keep this change"); }); }

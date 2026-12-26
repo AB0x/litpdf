@@ -255,7 +255,7 @@ public final class HomeActivity extends Activity {
             Row r = shown.get(i); LinearLayout t = (LinearLayout) l.getChildAt(1);
             ((TextView) t.getChildAt(0)).setText(r.name);
             ((TextView) t.getChildAt(1)).setText(Ui.size(r.size) + "  ·  " + DateUtils.getRelativeTimeSpanString(r.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) + (r.where == null ? "" : "  ·  " + r.where));
-            l.setOnClickListener(x -> view(r)); l.setOnLongClickListener(x -> { actions(r); return true; }); l.getChildAt(2).setOnClickListener(x -> actions(r));
+            l.setOnClickListener(x -> view(r)); l.getChildAt(2).setOnClickListener(x -> actions(r));
             ImageView im = (ImageView) l.getChildAt(0); String k = r.id + ":" + r.size; im.setTag(k);
             Bitmap b = thumbs.get(k); im.setImageBitmap(b);
             if (b == null && !pics.isShutdown()) pics.execute(() -> {

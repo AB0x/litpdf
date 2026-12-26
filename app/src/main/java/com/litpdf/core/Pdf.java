@@ -82,7 +82,7 @@ public final class Pdf {
 
     // ---------------------------------------------------------------- lexer / parser
 
-    private static final class Parser {
+    static final class Parser {
         final ByteBuffer b; final int end; int p; final Pdf doc; int depth;
         Parser(Pdf doc, ByteBuffer b, int p) { this.doc = doc; this.b = b; this.p = p; end = b.limit(); }
 
@@ -771,6 +771,22 @@ public final class Pdf {
     }
     private static int[] all(int n) { int[] a = new int[n]; for (int i = 0; i < n; i++) a[i] = i; return a; }
 
+    // ---------------------------------------------------------------- reading and removing content
+
+    /** What a page draws. With text false only pictures are collected, which is quicker. */
+    public Content content(int page, boolean text) throws IOException { return new Content(this, pages().get(page), text); }
+
+    /** Takes text commands (ids from Content) out of a page. */
+    public void erase(int page, int[] ids) throws IOException {
+        Page p = pages().get(page);
+        HashSet<Integer> h = new HashSet<>(); for (int i : ids) h.add(i);
+        byte[] b = new Content(this, p, true).without(h);
+        if (b == null) return;
+        Dict d = new Dict(p.dict);
+        d.put("Contents", add(flate(new Dict(), b)));
+        p.dict = d; changed.put(p.num, d);
+    }
+
     // ---------------------------------------------------------------- drawing on a page
 
     /** Adds content on top of a page. Coordinates are points from the top-left corner as displayed. */
@@ -805,6 +821,11 @@ public final class Pdf {
                 s.append('/').append(n).append(" gs\n");
             }
             color(rgb, "rg"); op("re", x, y, w, h); s.append("f\nQ\n");
+            return this;
+        }
+        /** Filled four-sided shape: x,y of each corner in turn. */
+        public Draw quad(double[] q, int rgb) {
+            s.append("q\n"); color(rgb, "rg"); op("m", q[0], q[1]); for (int i = 2; i < 8; i += 2) op("l", q[i], q[i + 1]); s.append("f\nQ\n");
             return this;
         }
         /** Freehand line through x,y pairs, smoothed the same way the screen draws it. */
@@ -895,13 +916,69 @@ public final class Pdf {
     }
 
     public interface Codec {
-        /** Re-encode a JPEG file so its longer side is at most maxSide; null to keep the original. */
-        Object[] jpeg(byte[] jpeg, int w, int h, int maxSide);
+        /** Re-encode a JPEG file at the given size; null when it cannot be read. */
+        byte[] jpeg(byte[] jpeg, int toW, int toH);
         /** Encode raw pixels as JPEG. */
         byte[] encode(Raster r);
+        /** Draws a one-page PDF at the given pixel size, for picture formats only a full PDF engine reads; null if it cannot. */
+        Raster draw(byte[] pdf, int w, int h);
     }
 
-    private static Raster shrinkRaw(Stream s, int maxSide) throws IOException {
+    /** A picture stored in the file. */
+    public static final class Image {
+        final int num; Stream s; boolean mask;
+        public int w, h; public long bytes;
+        /** Pixels per printed inch where it is shown largest; 0 when it is not placed directly on a page. */ public double dpi;
+        Image(int n) { num = n; }
+    }
+
+    /** Every picture used by the pages, largest first. */
+    public List<Image> images(Progress pr) throws IOException {
+        Map<Integer, Image> m = new LinkedHashMap<>();
+        Map<Integer, Double> inches = imageInches();
+        int done = 0;
+        for (Page p : pages()) {
+            if (pr != null && !pr.at(done++, pages().size())) throw new Cancelled();
+            Map<Integer, Double> here = new HashMap<>();
+            collect(dict(p.dict.get("Resources")), 1, here, 0, new HashSet<>());
+            if (here.isEmpty()) continue;
+            Content c;
+            try { c = new Content(this, p, false); } catch (IOException | RuntimeException e) { continue; }
+            for (Content.Pic q : c.pics) {
+                if (q.num < 0) continue;
+                Image i = m.get(q.num);
+                if (i == null) { i = image(q.num); if (i == null) continue; m.put(q.num, i); }
+                if (i.dpi == 0 || q.dpi < i.dpi) i.dpi = q.dpi;
+            }
+        }
+        for (Map.Entry<Integer, Double> e : inches.entrySet()) if (!m.containsKey(e.getKey())) {
+            Image i = image(e.getKey());   // used in a pattern, or on a page we could not follow: assume it fills the page
+            if (i != null) { i.dpi = Math.max(i.w, i.h) / e.getValue(); m.put(e.getKey(), i); }
+        }
+        for (Image i : new ArrayList<>(m.values())) {   // transparency masks follow the picture they belong to
+            Object sm = i.s.dict.get("SMask");
+            if (!(sm instanceof Ref)) continue;
+            Image k = image(((Ref) sm).num);
+            if (k != null) { k.mask = true; k.dpi = i.dpi * k.w / i.w; m.put(k.num, k); }
+        }
+        List<Image> l = new ArrayList<>(m.values());
+        l.sort((x, y) -> Long.compare(y.bytes, x.bytes));
+        return l;
+    }
+    private Image image(int n) {
+        Object o = load(n);
+        if (!(o instanceof Stream)) return null;
+        Image i = new Image(n); i.s = (Stream) o; i.w = num(i.s.dict.get("Width")); i.h = num(i.s.dict.get("Height")); i.bytes = i.s.size();
+        return i.w > 0 && i.h > 0 ? i : null;
+    }
+
+    /** New size in bytes of one picture at the target resolution (its old size if it cannot get smaller). */
+    public long shrunk(Image i, int dpi, Codec codec) { Stream n = shrinkImage(peel(i.s), scale(i, dpi), i.mask, codec); return n == null ? i.bytes : n.size(); }
+    /** Pixels a picture keeps at the target resolution. */
+    public static double pixels(Image i, int dpi) { double k = scale(i, dpi); return i.w * k * i.h * k; }
+    private static double scale(Image i, int dpi) { return i.dpi <= dpi * 1.05 ? 1 : dpi / i.dpi; }
+
+    private static Raster shrinkRaw(Stream s, int tw, int th) throws IOException {
         Dict d = s.dict;
         int w = num(d.get("Width")), h = num(d.get("Height"));
         if (w < 1 || h < 1 || num(d.get("BitsPerComponent")) != 8) return null;
@@ -917,9 +994,8 @@ public final class Pdf {
         if (n == 0) return null;
         InputStream in = decoded(s);
         if (in == null) return null;
-        double k = Math.min(1, maxSide / (double) Math.max(w, h));
         Raster r = new Raster();
-        r.w = Math.max(1, (int) Math.round(w * k)); r.h = Math.max(1, (int) Math.round(h * k)); r.comps = out;
+        r.w = tw; r.h = th; r.comps = out;
         if ((long) r.w * r.h * out > 120_000_000L) return null;
         r.px = new byte[r.w * r.h * out];
         byte[] row = new byte[w * n];
@@ -949,40 +1025,51 @@ public final class Pdf {
         return r;
     }
 
-    private Stream shrinkImage(Stream s, int maxSide, boolean mask, Codec codec) {
+    private Stream shrinkImage(Stream s, double k, boolean mask, Codec codec) {
         try {
             Dict d = s.dict;
             int w = num(d.get("Width")), h = num(d.get("Height"));
-            Object im = resolve(d.get("ImageMask"));
-            if (Boolean.TRUE.equals(im) || d.containsKey("Decode") || d.containsKey("Matte") || resolve(d.get("Mask")) instanceof List || s.size() < 4096) return null;
+            if (w < 1 || h < 1 || Boolean.TRUE.equals(resolve(d.get("ImageMask"))) || d.containsKey("Matte") || resolve(d.get("Mask")) instanceof List || s.size() < 2048) return null;
             Dict sm = dict(d.get("SMask"));
             if (sm != null && sm.containsKey("Matte")) return null;
+            int tw = Math.max(1, (int) Math.round(w * k)), th = Math.max(1, (int) Math.round(h * k));
             List<String> f = filters(d);
             Dict nd = new Dict(d);
-            nd.remove("DecodeParms"); nd.remove("Length");
-            byte[] data; int nw, nh;
-            if (f.size() == 1 && (f.get(0).equals("DCTDecode") || f.get(0).equals("DCT"))) {
-                if (mask || (d.containsKey("ColorSpace") && comps(d.get("ColorSpace")) == 0)) return null;
-                Object[] r = codec.jpeg(s.raw(), w, h, maxSide);
-                if (r == null) return null;
-                data = (byte[]) r[0]; nw = (Integer) r[1]; nh = (Integer) r[2];
-                nd.put("ColorSpace", new Name("DeviceRGB")); nd.put("Filter", new Name("DCTDecode"));
+            for (String x : new String[]{"DecodeParms", "Length", "Decode", "Intent"}) nd.remove(x);
+            byte[] data = null; Raster r = null;
+            boolean dct = f.size() == 1 && (f.get(0).equals("DCTDecode") || f.get(0).equals("DCT")), plain = !d.containsKey("Decode");
+            if (dct && !mask && plain && comps(d.get("ColorSpace")) != 0) data = codec.jpeg(s.raw(), tw, th);
+            else if (!dct && plain) r = shrinkRaw(s, tw, th);
+            if (data == null && r == null) r = codec.draw(alone(d, s), tw, th);   // CMYK, JPEG 2000, fax, 16-bit and the rest
+            if (data == null && r == null) return null;
+            if (mask) {
+                if (r.comps == 3) { byte[] g = new byte[r.w * r.h]; for (int i = 0; i < g.length; i++) g[i] = r.px[i * 3]; r.px = g; }
+                data = deflate(r.px);
+                nd.put("ColorSpace", new Name("DeviceGray")); nd.put("Filter", new Name("FlateDecode"));
             } else {
-                Raster r = shrinkRaw(s, maxSide);
-                if (r == null) return null;
-                nw = r.w; nh = r.h;
-                if (mask) {
-                    if (r.comps != 1) return null;
-                    data = deflate(r.px); nd.put("Filter", new Name("FlateDecode"));
-                } else {
-                    data = codec.encode(r);
-                    nd.put("ColorSpace", new Name("DeviceRGB")); nd.put("Filter", new Name("DCTDecode"));
-                }
+                if (data == null) data = codec.encode(r);
+                nd.put("ColorSpace", new Name("DeviceRGB")); nd.put("Filter", new Name("DCTDecode"));
             }
-            if (data == null || data.length > s.size() * 0.92) return null;
-            nd.put("Width", (long) nw); nd.put("Height", (long) nh); nd.put("BitsPerComponent", 8L);
+            if (data == null || data.length > s.size() * 0.95) return null;
+            nd.put("Width", (long) tw); nd.put("Height", (long) th); nd.put("BitsPerComponent", 8L);
             return new Stream(nd, data);
         } catch (IOException | RuntimeException e) { return null; }
+    }
+
+    private Pdf() { buf = ByteBuffer.allocate(0); }
+    /** A tiny PDF holding just this picture, filling its page. */
+    private static byte[] alone(Dict d, Stream s) throws IOException {
+        Pdf p = new Pdf();
+        Dict i = new Dict(d); i.remove("SMask"); i.remove("Mask"); i.remove("Length");
+        Stream c = new Stream(i, s.data); c.src = s.src; c.off = s.off; c.len = s.len;
+        Dict tree = new Dict(); Ref tr = p.add(tree);
+        Dict pg = new Dict().with("Type", new Name("Page")).with("Parent", tr).with("MediaBox", new ArrayList<Object>(Arrays.asList(0L, 0L, 100L, 100L)))
+                .with("Resources", new Dict().with("XObject", new Dict().with("I", p.add(c)))).with("Contents", p.add(new Stream(new Dict(), "100 0 0 100 0 0 cm /I Do".getBytes(StandardCharsets.ISO_8859_1))));
+        tree.with("Type", new Name("Pages")).with("Count", 1L).with("Kids", new ArrayList<Object>(Arrays.asList(p.add(pg))));
+        p.trailer.put("Root", p.add(new Dict().with("Type", new Name("Catalog")).with("Pages", tr)));
+        ByteArrayOutputStream o = new ByteArrayOutputStream(s.size() + 2000);
+        p.save(o, null);
+        return o.toByteArray();
     }
 
     /** Longest side, in inches, of the biggest page each picture is used on. */
@@ -1022,7 +1109,6 @@ public final class Pdf {
         final Out out; final Map<Ref, Integer> ids = new HashMap<>(); final ArrayDeque<Ref> queue = new ArrayDeque<>();
         int next = 1; long[] pos = new long[1024]; int[] slot = new int[1024];
         ByteArrayOutputStream pack = new ByteArrayOutputStream(); StringBuilder head = new StringBuilder(); List<Integer> packed = new ArrayList<>();
-        final HashSet<Ref> masks = new HashSet<>();
         Writer(OutputStream o) { out = new Out(o); }
 
         int alloc() { if (next >= pos.length) { pos = Arrays.copyOf(pos, next * 2); slot = Arrays.copyOf(slot, next * 2); } return next++; }
@@ -1080,11 +1166,26 @@ public final class Pdf {
         }
     }
 
-    public void save(OutputStream os, Progress pr) throws IOException { save(os, 0, null, pr); }
+    public void save(OutputStream os, Progress pr) throws IOException { save(os, 0, null, null, pr); }
 
-    /** Writes the document. With a codec, pictures are reduced to about the given dots per inch. */
-    public void save(OutputStream os, int dpi, Codec codec, Progress pr) throws IOException {
-        Map<Integer, Double> inches = codec == null ? null : imageInches();
+    /** Size of everything except the given pictures, once written compactly. */
+    public long rest(List<Image> images, Progress pr) throws IOException {
+        long[] n = {0};
+        save(new OutputStream() {
+            @Override public void write(int b) { n[0]++; }
+            @Override public void write(byte[] b, int o, int l) { n[0] += l; }
+        }, 0, images, null, pr);
+        return n[0];
+    }
+
+    /**
+     * Writes the document. When images is given the file is compacted: with a codec those pictures are
+     * reduced to the target dots per inch, without one they are left out (used to measure the rest).
+     */
+    public void save(OutputStream os, int dpi, List<Image> images, Codec codec, Progress pr) throws IOException {
+        boolean compact = images != null;
+        Map<Integer, Image> pics = new HashMap<>();
+        if (compact) for (Image i : images) pics.put(i.num, i);
         Writer w = new Writer(os);
         w.out.s("%PDF-1.7\n%\u00e2\u00e3\u00cf\u00d3\n");
         Dict t = new Dict();
@@ -1100,21 +1201,18 @@ public final class Pdf {
             if (pr != null && (++done & 15) == 0 && !pr.at(done, done + w.queue.size())) throw new Cancelled();
             if (o instanceof Stream) {
                 Stream s = (Stream) o;
-                if (codec != null) {
-                    if (!s.dict.containsKey("F")) s = peel(s);
-                    if (is(s.dict.get("Subtype"), "Image")) {
-                        if (s.dict.get("SMask") instanceof Ref) w.masks.add((Ref) s.dict.get("SMask"));
-                        Double in = r.doc == this ? inches.get(r.num) : null;
-                        Stream n = shrinkImage(s, (int) Math.max(64, dpi * (in == null ? 11.7 : in)), w.masks.contains(r), codec);
-                        if (n != null) s = n;
-                    } else if (filters(s.dict).isEmpty() && s.size() > 128 && !s.dict.containsKey("F")) {
-                        Dict d = new Dict(s.dict); d.remove("DecodeParms");
-                        s = flate(d, s.raw());
+                if (compact) {
+                    Image im = r.doc == this ? pics.get(r.num) : null;
+                    if (im != null && codec == null) { s = new Stream(s.dict, new byte[0]); }
+                    else {
+                        if (!s.dict.containsKey("F")) s = peel(s);
+                        if (im != null) { Stream n = shrinkImage(s, scale(im, dpi), im.mask, codec); if (n != null) s = n; }
+                        else if (filters(s.dict).isEmpty() && s.size() > 128 && !s.dict.containsKey("F")) { Dict d = new Dict(s.dict); d.remove("DecodeParms"); s = flate(d, s.raw()); }
                     }
                 }
                 w.stream(id, s);
             } else {
-                if (codec != null && o instanceof Dict && (((Dict) o).containsKey("PieceInfo") || ((Dict) o).containsKey("Thumb"))) {
+                if (compact && o instanceof Dict && (((Dict) o).containsKey("PieceInfo") || ((Dict) o).containsKey("Thumb"))) {
                     Dict d = new Dict((Dict) o); d.remove("PieceInfo"); d.remove("Thumb"); o = d;   // editor leftovers
                 }
                 w.head.append(id).append(' ').append(w.pack.size()).append(' ');

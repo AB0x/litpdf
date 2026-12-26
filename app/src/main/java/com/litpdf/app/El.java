@@ -22,6 +22,10 @@ final class El implements Cloneable {
     int color = 0xff000000;
     String text; float size = 14;
     Bitmap image;
+    // Text that takes the place of words already on the page
+    float angle, scaleX = 1; String family = "sans-serif"; int style;
+    boolean anchored, right; float ax, ay;       // the baseline start (or end, for right-to-left) stays put while typing
+    int[] erase; boolean clean; float[] old; int paper = 0xffffffff;   // old: baseline x, y, length, size of the words replaced
     float[] pts = new float[64]; int n; float stroke = 2;
     private StaticLayout layout; private Path path; private int pathN; private RectF pathBox;
 
@@ -49,10 +53,11 @@ final class El implements Cloneable {
         for (String l : text.split("\n", -1)) best = Math.max(best, p.measureText(l));
         w = Math.min(max, best + size * .2f);
         relayout();
+        if (anchored) settle();
     }
     private TextPaint paint() {
         TextPaint p = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
-        p.setTextSize(size); p.setColor(color);
+        p.setTextSize(size); p.setColor(color); p.setTextScaleX(scaleX); p.setTypeface(android.graphics.Typeface.create(family, style));
         return p;
     }
     void relayout() {
@@ -60,17 +65,39 @@ final class El implements Cloneable {
                 .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).build();
         h = layout.getHeight();
     }
-    RectF box() { return new RectF(x, y, x + w, y + h); }
+    private void settle() {
+        double a = Math.toRadians(angle), c = Math.cos(a), s = Math.sin(a), b = layout.getLineBaseline(0), back = right ? w : 0;
+        x = (float) (ax - back * c + b * s); y = (float) (ay - back * s - b * c);
+    }
+    /** Upright box around the item as drawn. */
+    RectF box() {
+        RectF r = new RectF(0, 0, w, h);
+        if (angle != 0) { android.graphics.Matrix m = new android.graphics.Matrix(); m.setRotate(angle); m.mapRect(r); }
+        r.offset(x, y);
+        return r;
+    }
+    /** Corners of the words being replaced. */
+    double[] oldQuad() {
+        double a = Math.toRadians(angle), c = Math.cos(a), s = Math.sin(a), t = -old[3] * .92, d = old[3] * .24, l = -old[3] * .05, r = old[2] + old[3] * .05;
+        double[] u = {l, r, r, l}, v = {t, t, d, d}, q = new double[8];
+        for (int i = 0; i < 4; i++) { q[i * 2] = old[0] + u[i] * c - v[i] * s; q[i * 2 + 1] = old[1] + u[i] * s + v[i] * c; }
+        return q;
+    }
 
     void moveBy(float dx, float dy) {
-        x += dx; y += dy;
+        x += dx; y += dy; ax += dx; ay += dy;
         if (type == INK) for (int i = 0; i < n; i++) pts[i] += (i & 1) == 0 ? dx : dy;
         path = null;
     }
     /** Resizes from the bottom-right corner. Text and pictures keep their proportions. */
-    void resize(float nw, float nh) {
-        nw = Math.max(6, nw); nh = Math.max(4, nh);
-        if (type == TEXT) { float k = nw / w; size = Math.max(3, size * k); w = nw; relayout(); }
+    void resize(float dx, float dy) {
+        float nw = Math.max(6, w + dx), nh = Math.max(4, h + dy);
+        if (type == TEXT) {
+            RectF b = box(); boolean tall = Math.abs(Math.sin(Math.toRadians(angle))) > .7;
+            float k = Math.max(.2f, tall ? (b.height() + dy) / b.height() : (b.width() + dx) / b.width());
+            if (size * k < 2) return;
+            size *= k; w *= k; relayout(); if (anchored) settle();
+        }
         else if (type == IMAGE) { h *= nw / w; w = nw; }
         else if (type == INK) {
             float kx = w > 1 ? nw / w : 1, ky = h > 1 ? nh / h : 1;
@@ -84,13 +111,18 @@ final class El implements Cloneable {
     private static final PorterDuffXfermode MULTIPLY = new PorterDuffXfermode(PorterDuff.Mode.MULTIPLY);
 
     /** Main thread or a bitmap being exported; the canvas is already scaled to points. */
-    void draw(Canvas c) {
+    void draw(Canvas c) { draw(c, true); }
+    void draw(Canvas c, boolean hideOld) {
         Paint p = Looper() ? P : new Paint(P);
         p.setXfermode(null); p.setStyle(Paint.Style.FILL); p.setColor(color);
         switch (type) {
             case TEXT:
                 if (layout == null) relayout();
-                c.save(); c.translate(x, y); layout.draw(c); c.restore();
+                if (old != null && hideOld) {
+                    double[] q = oldQuad(); Path o = new Path(); o.moveTo((float) q[0], (float) q[1]); for (int i = 2; i < 8; i += 2) o.lineTo((float) q[i], (float) q[i + 1]); o.close();
+                    p.setColor(paper); c.drawPath(o, p);
+                }
+                c.save(); c.translate(x, y); c.rotate(angle); layout.draw(c); c.restore();
                 break;
             case IMAGE: p.setColor(0xff000000); c.drawBitmap(image, null, box(), p); break;
             case MARK: p.setXfermode(MULTIPLY); c.drawRect(x, y, x + w, y + h, p); p.setXfermode(null); break;

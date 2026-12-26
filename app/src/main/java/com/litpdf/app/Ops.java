@@ -44,7 +44,7 @@ final class Ops {
                 try (OutputStream o = new BufferedOutputStream(new FileOutputStream(f), 1 << 16)) {
                     if (p.pages().size() != d.count) throw new IllegalStateException("Page count differs");
                     e.on(p);
-                    p.save(o, dpi, codec, j);
+                    p.save(o, dpi, codec == null ? null : p.images(null), codec, j);
                     break;
                 } catch (IllegalStateException x) { if (attempt == 1) throw new IOException("This PDF is damaged and could not be changed"); }
             }
@@ -74,7 +74,7 @@ final class Ops {
                 PdfDocument.Page p = null;
                 for (El e : by.get(pg)) if (e.type == El.TEXT) {
                     if (p == null) { float[] s = size.get(pg); p = t.startPage(new PdfDocument.PageInfo.Builder((int) s[0], (int) s[1], textPage.size() + 1).create()); }
-                    e.draw(p.getCanvas());
+                    e.draw(p.getCanvas(), false);
                 }
                 if (p != null) { t.finishPage(p); textPage.put(pg, textPage.size()); }
             }
@@ -87,7 +87,11 @@ final class Ops {
             return write(c, d, p -> {
                 for (int pg : by.keySet()) {
                     double kx = p.pages().get(pg).w / size.get(pg)[0], ky = p.pages().get(pg).h / size.get(pg)[1];
+                    List<Integer> gone = new ArrayList<>();
+                    for (El e : by.get(pg)) if (e.erase != null && e.clean) for (int id : e.erase) gone.add(id);
+                    if (!gone.isEmpty()) p.erase(pg, gone.stream().mapToInt(i -> i).toArray());   // the old words really leave the page
                     Pdf.Draw w = p.draw(pg);
+                    for (El e : by.get(pg)) if (e.old != null && !e.clean) { double[] q = e.oldQuad(); for (int i = 0; i < 8; i++) q[i] *= (i & 1) == 0 ? kx : ky; w.quad(q, e.paper); }
                     for (El e : by.get(pg)) {
                         double x = e.x * kx, y = e.y * ky, ew = e.w * kx, eh = e.h * ky;
                         if (e.type == El.MARK || e.type == El.COVER) w.rect(x, y, ew, eh, e.color, e.type == El.MARK);
@@ -122,20 +126,21 @@ final class Ops {
         return write(c, d, p -> p.arrange(order, turn), 0, null, order.length, j);
     }
 
-    /** Keeps text and lines as they are; pictures inside are re-encoded at a lower resolution. */
-    static File shrink(Context c, Doc d, int dpi, int quality, Ui.Job j) throws IOException {
-        return write(c, d, p -> { }, dpi, new Pdf.Codec() {
-            @Override public Object[] jpeg(byte[] data, int w, int h, int max) {
-                BitmapFactory.Options o = new BitmapFactory.Options();
-                double k = Math.min(1, max / (double) Math.max(w, h));
-                int nw = Math.max(1, (int) Math.round(w * k)), nh = Math.max(1, (int) Math.round(h * k));
-                o.inSampleSize = Math.max(1, Integer.highestOneBit((int) (1 / k)));
+    /** Keeps text and lines as they are; pictures inside are re-encoded at the target resolution. */
+    static File shrink(Context c, Doc d, int dpi, int quality, Ui.Job j) throws IOException { return write(c, d, p -> { }, dpi, codec(c, quality), d.count, j); }
+
+    static Pdf.Codec codec(Context c, int quality) {
+        return new Pdf.Codec() {
+            @Override public byte[] jpeg(byte[] data, int w, int h) {
                 try {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inJustDecodeBounds = true; BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                    if (o.outWidth < 1) return null;
+                    o.inJustDecodeBounds = false; o.inSampleSize = Math.max(1, Integer.highestOneBit(Math.max(1, o.outWidth / w)));
                     Bitmap b = BitmapFactory.decodeByteArray(data, 0, data.length, o);
                     if (b == null) return null;
-                    if (b.getWidth() > nw) { Bitmap s = Bitmap.createScaledBitmap(b, nw, nh, true); if (s != b) b.recycle(); b = s; }
-                    Object[] r = {jpg(b, quality), b.getWidth(), b.getHeight()};
-                    b.recycle();
+                    if (b.getWidth() != w || b.getHeight() != h) { Bitmap s = Bitmap.createScaledBitmap(b, w, h, true); if (s != b) b.recycle(); b = s; }
+                    byte[] r = jpg(b, quality); b.recycle();
                     return r;
                 } catch (OutOfMemoryError e) { return null; }
             }
@@ -152,8 +157,52 @@ final class Ops {
                 byte[] j = jpg(b, quality); b.recycle();
                 return j;
             }
-        }, d.count, j);
+            @Override public Pdf.Raster draw(byte[] pdf, int w, int h) {
+                if ((long) w * h > 40_000_000L) return null;
+                File f = Doc.temp(c, "one.pdf");
+                try {
+                    try (OutputStream o = new FileOutputStream(f)) { o.write(pdf); }
+                    PdfRenderer q = new PdfRenderer(android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY));
+                    Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); b.eraseColor(Color.WHITE);
+                    try (PdfRenderer.Page p = q.openPage(0)) { p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT); } finally { q.close(); }
+                    Pdf.Raster r = new Pdf.Raster(); r.w = w; r.h = h; r.comps = 3; r.px = new byte[w * h * 3];
+                    int[] row = new int[w];
+                    for (int y = 0, k = 0; y < h; y++) { b.getPixels(row, 0, w, 0, y, w, 1); for (int v : row) { r.px[k++] = (byte) (v >> 16); r.px[k++] = (byte) (v >> 8); r.px[k++] = (byte) v; } }
+                    b.recycle();
+                    return r;
+                } catch (IOException | RuntimeException | OutOfMemoryError e) { android.util.Log.w("litPDF", "picture", e); return null; } finally { f.delete(); }
+            }
+        };
     }
+
+    /** Rough size of the picture-only version: a few strips from a few pages are drawn and measured. */
+    static long guessFlat(PdfRenderer r, int count, float[][] sizes, int dpi, int quality, boolean grey, java.util.function.BooleanSupplier stop) {
+        double seen = 0, bytes = 0, all = 0;
+        for (float[] s : sizes) all += area(s[0], s[1], dpi);
+        int n = Math.min(4, count);
+        for (int i = 0; i < n; i++) {
+            int page = (int) ((i + .5) * count / n);
+            try (PdfRenderer.Page p = r.openPage(page)) {
+                float pw = p.getWidth(), ph = p.getHeight(), k = fit(pw, ph, dpi); int iw = Math.max(1, Math.round(pw * k)), ih = Math.max(1, Math.round(ph * k));
+                int h = Math.min(ih, Math.max(16, 1_500_000 / iw)), strips = h == ih ? 1 : 3;
+                Bitmap b = Bitmap.createBitmap(iw, h, Bitmap.Config.ARGB_8888);
+                for (int t = 0; t < strips; t++) {
+                    if (stop.getAsBoolean()) return -1;
+                    b.eraseColor(Color.WHITE);
+                    android.graphics.Matrix m = new android.graphics.Matrix(); m.setScale(iw / pw, ih / ph); m.postTranslate(0, -(strips == 1 ? 0 : (ih - h) * (t + .5f) / strips));
+                    p.render(b, null, m, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                    Bitmap o = b;
+                    if (grey) { o = Bitmap.createBitmap(iw, h, Bitmap.Config.ARGB_8888); new Canvas(o).drawBitmap(b, 0, 0, greyPaint()); }
+                    bytes += jpg(o, quality).length; seen += (double) iw * h;
+                }
+                b.recycle();
+            } catch (RuntimeException | OutOfMemoryError e) { android.util.Log.w("litPDF", "estimate", e); }
+        }
+        return seen == 0 ? -1 : (long) (bytes / seen * all) + 400L * count + 500;
+    }
+    private static float fit(float pw, float ph, int dpi) { return (float) Math.min(dpi / 72f, Math.min(Math.sqrt(160e6 / (pw * (double) ph)), 16000 / pw)); }
+    private static double area(float pw, float ph, int dpi) { double k = fit(pw, ph, dpi); return pw * k * ph * k; }
+    private static Paint greyPaint() { Paint p = new Paint(); ColorMatrix m = new ColorMatrix(); m.setSaturation(0); p.setColorFilter(new ColorMatrixColorFilter(m)); return p; }
 
     /** Turns every page into a picture. Tall pages are done in strips so large drawings fit in memory. */
     static File flatten(Context c, Doc d, int dpi, int quality, boolean grey, Ui.Job j) throws IOException {
@@ -162,11 +211,10 @@ final class Ops {
         Bitmap b = null, g = null;
         try (OutputStream o = new BufferedOutputStream(new FileOutputStream(f), 1 << 16)) {
             Pdf.ImageWriter w = new Pdf.ImageWriter(o);
-            Paint gp = new Paint(); ColorMatrix cm = new ColorMatrix(); cm.setSaturation(0); gp.setColorFilter(new ColorMatrixColorFilter(cm));
+            Paint gp = greyPaint();
             for (int i = 0; i < d.count; i++) {
                 try (PdfRenderer.Page p = r.openPage(i)) {
-                    float pw = p.getWidth(), ph = p.getHeight(), k = dpi / 72f;
-                    k = (float) Math.min(k, Math.min(Math.sqrt(160e6 / (pw * (double) ph)), 16000 / pw));
+                    float pw = p.getWidth(), ph = p.getHeight(), k = fit(pw, ph, dpi);
                     int iw = Math.max(1, Math.round(pw * k)), ih = Math.max(1, Math.round(ph * k));
                     int band = Math.min(ih, Math.max(64, 6_000_000 / iw));
                     w.page(pw, ph);

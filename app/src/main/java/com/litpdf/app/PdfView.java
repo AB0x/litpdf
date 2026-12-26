@@ -14,7 +14,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.GestureDetector;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -32,16 +31,19 @@ import java.util.Map;
  * screen at that moment, so fast scrolling never builds up a queue.
  */
 final class PdfView extends View {
-    static final int VIEW = 0, SELECT = 1, SHOT = 2, MOVE = 3, PEN = 4, MARK = 5, COVER = 6, PLACE = 7;
+    static final int VIEW = 0, SELECT = 1, SHOT = 2, MOVE = 3, PEN = 4, MARK = 5, COVER = 6, TEXT = 7, COPY = 8;
 
     interface Host {
         void tapped();
         void pageChanged(int page);
         void selection(El e);
         void changed();
-        void place(int page, float x, float y);
+        /** Text tool: a tap on an added item, or on the page. */
+        void textAt(El e, int page, float x, float y);
+        /** Copy tool: a tap, to find the picture there. */
+        void pictureAt(int page, float x, float y);
         void textDrag(int page, float x0, float y0, float x1, float y1, boolean done);
-        void shot(RectF content);
+        void shot(int page, RectF content);
         void firstPage();
     }
     static final class Hit { final int page; final List<RectF> boxes; Hit(int p, List<RectF> b) { page = p; boxes = b; } }
@@ -113,12 +115,8 @@ final class PdfView extends View {
                 if (mode == VIEW || mode == SELECT) animateZoom(zoom > 1.3f ? 1 : 2.6f, e.getX(), e.getY());
                 return true;
             }
-            @Override public void onLongPress(MotionEvent e) {
-                if (mode != VIEW || host == null || !locate(e.getX(), e.getY())) return;
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                host.textDrag(downPage, dpx, dpy, dpx, dpy, true);
-            }
         });
+        gestures.setIsLongpressEnabled(false);   // holding a finger still never does anything
     }
 
     // ------------------------------------------------------------ document
@@ -209,7 +207,7 @@ final class PdfView extends View {
         a.addUpdateListener(v -> zoomTo((Float) v.getAnimatedValue(), fx, fy));
         a.start();
     }
-    private void moved() { lastMove = SystemClock.uptimeMillis(); showHandle = lastMove; clamp(); invalidate(); requestJob(); }
+    private void moved() { if (mode == COPY && !toolOn) frame = null; lastMove = SystemClock.uptimeMillis(); showHandle = lastMove; clamp(); invalidate(); requestJob(); }
     @Override public void computeScroll() {
         if (scroller.computeScrollOffset()) { sx = scroller.getCurrX(); sy = scroller.getCurrY(); moved(); postInvalidateOnAnimation(); }
     }
@@ -409,8 +407,8 @@ final class PdfView extends View {
         r.set(l, t, l + getWidth() * zoom, t + (float) (pageH(i) * zoom));
     }
     RectF screen(El e) {
-        RectF r = new RectF(); place(e.page, r); float s = scale(e.page);
-        return new RectF(r.left + e.x * s, r.top + e.y * s, r.left + (e.x + e.w) * s, r.top + (e.y + e.h) * s);
+        RectF r = new RectF(), b = e.box(); place(e.page, r); float s = scale(e.page);
+        return new RectF(r.left + b.left * s, r.top + b.top * s, r.left + b.right * s, r.top + b.bottom * s);
     }
     private boolean handleUsable() { return doc != null && doc.count > 2 && mode == VIEW && maxY() - minY() > getHeight() * 1.5; }
     private float handleY() { float t = padTop + 28 * dp, b = getHeight() - padBottom - 28 * dp; return t + (float) ((sy - minY()) / Math.max(1, maxY() - minY())) * (b - t); }
@@ -465,7 +463,7 @@ final class PdfView extends View {
                     if (f != null) { select(f); grab = 1; }
                 }
                 if (grab != 0) { toolOn = true; downPage = selected.page; pending = snapshot(); return true; }
-            } else if (mode != VIEW && mode != PLACE && (on || mode == SHOT)) {
+            } else if (mode != VIEW && mode != TEXT && (on || mode == SHOT)) {
                 toolOn = true;
                 if (mode == PEN) { drawing = new El(El.INK, downPage); drawing.color = color; drawing.stroke = stroke; drawing.point(dpx, dpy); }
                 else if (mode == MARK || mode == COVER) { drawing = new El(mode == MARK ? El.MARK : El.COVER, downPage); drawing.color = mode == MARK ? markColor : paper(downPage, dpx, dpy); drawing.x = dpx; drawing.y = dpy; }
@@ -483,7 +481,11 @@ final class PdfView extends View {
         }
         if (toolOn) { tool(e, act); return true; }
         if (grabbed) { if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) grabbed = false; return true; }   // the finger left after a pinch
-        if (mode == PLACE && act == MotionEvent.ACTION_UP && Math.hypot(e.getX() - downX, e.getY() - downY) < 10 * dp && locate(downX, downY)) { host.place(downPage, dpx, dpy); }
+        if (mode == TEXT && act == MotionEvent.ACTION_UP && Math.hypot(e.getX() - downX, e.getY() - downY) < 10 * dp && locate(downX, downY)) {
+            El f = null;
+            for (El x : els) if (x.type == El.TEXT) { RectF s = screen(x); s.inset(-6 * dp, -6 * dp); if (s.contains(downX, downY)) f = x; }
+            host.textAt(f, downPage, dpx, dpy);
+        }
         if (mode == MOVE && act == MotionEvent.ACTION_UP && Math.hypot(e.getX() - downX, e.getY() - downY) < 10 * dp) select(null);
         gestures.onTouchEvent(e);
         return true;
@@ -499,7 +501,7 @@ final class PdfView extends View {
             if (act == MotionEvent.ACTION_MOVE && (pending == null || far)) {
                 if (pending != null) { push(pending); pending = null; }
                 if (grab == 1) selected.moveBy((x - lastX) / s, (y - lastY) / s);
-                else selected.resize(selected.w + (x - lastX) / s, selected.h + (y - lastY) / s);
+                else selected.resize((x - lastX) / s, (y - lastY) / s);
                 lastX = x; lastY = y;
                 invalidate();
             }
@@ -512,8 +514,8 @@ final class PdfView extends View {
         } else if (mode == MARK || mode == COVER) {
             float ax = Math.min(dpx, px(x)), ay = Math.min(dpy, py(y));
             drawing.w = Math.abs(px(x) - dpx); drawing.h = Math.abs(py(y) - dpy); drawing.x = ax; drawing.y = ay;
-        } else if (mode == SHOT) {
-            frame = new RectF(Math.min(downX, x), Math.min(downY, y), Math.max(downX, x), Math.max(downY, y));
+        } else if (mode == SHOT || mode == COPY) {
+            if (mode == SHOT || far) frame = new RectF(Math.min(downX, x), Math.min(downY, y), Math.max(downX, x), Math.max(downY, y));
         } else if (mode == SELECT) {
             if (far) host.textDrag(downPage, dpx, dpy, px(x), py(y), end);
             else if (up) { marked = null; host.textDrag(downPage, dpx, dpy, dpx, dpy, true); }
@@ -522,10 +524,12 @@ final class PdfView extends View {
             toolOn = false;
             El d = drawing; drawing = null;
             if (up && d != null && (d.type == El.INK || d.w > 2 && d.h > 2)) add(d);
-            if (mode == SHOT && up) {
+            if (mode == COPY && up && !far) { frame = null; host.pictureAt(downPage, dpx, dpy); }
+            else if ((mode == SHOT || mode == COPY) && up) {
+                if (mode == COPY) { RectF r = new RectF(); place(downPage, r); if (frame == null || !frame.intersect(r)) { frame = null; invalidate(); return; } }
                 if (!far) { RectF r = new RectF(); locate(downX, downY); place(downPage, r); frame = r; }   // a tap takes the whole page
                 RectF f = new RectF((float) ((frame.left + sx) / zoom), (float) ((frame.top + sy) / zoom), (float) ((frame.right + sx) / zoom), (float) ((frame.bottom + sy) / zoom));
-                if (frame.width() > 8 * dp && frame.height() > 8 * dp) host.shot(f); else frame = null;
+                if (frame.width() > 8 * dp && frame.height() > 8 * dp) host.shot(downPage, f); else frame = null;
             }
         }
         invalidate();
@@ -534,6 +538,16 @@ final class PdfView extends View {
     // ------------------------------------------------------------ edits
 
     void mode(int m) { mode = m; frame = null; drawing = null; if (m != MOVE) select(null); if (m != SELECT) marked = null; invalidate(); }
+    /** Frames a box given in page points, as if it had been dragged. */
+    void frame(int page, RectF b) {
+        RectF r = new RectF(); place(page, r); float s = scale(page);
+        RectF f = new RectF(r.left + b.left * s, r.top + b.top * s, r.left + b.right * s, r.top + b.bottom * s);
+        if (!f.intersect(r)) return;
+        frame = f; invalidate();
+        host.shot(page, new RectF((float) ((f.left + sx) / zoom), (float) ((f.top + sy) / zoom), (float) ((f.right + sx) / zoom), (float) ((f.bottom + sy) / zoom)));
+    }
+    /** Points per content unit, to size a copied piece like the original. */
+    float points(int page) { return pw[page] / getWidth(); }
     void clearFrame() { frame = null; invalidate(); }
     void select(El e) { if (selected == e) return; selected = e; invalidate(); if (host != null) host.selection(e); }
     List<El> snapshot() { List<El> l = new ArrayList<>(); for (El e : els) l.add(e.copy()); return l; }
@@ -567,8 +581,8 @@ final class PdfView extends View {
     }
 
     /** Draws a content box again at high resolution, with any unsaved additions. */
-    void capture(RectF f, Ui.Done<Bitmap> done) {
-        float z = (float) Math.min(Math.max(zoom, 3000 / Math.max(f.width(), f.height())), Math.sqrt(16e6 / (f.width() * f.height())));
+    void capture(RectF f, float most, Ui.Done<Bitmap> done) {
+        float z = (float) Math.min(Math.min(Math.max(zoom, 3000 / Math.max(f.width(), f.height())), most), Math.sqrt(16e6 / (f.width() * f.height())));
         final int w = Math.max(1, Math.round(f.width() * z)), h = Math.max(1, Math.round(f.height() * z));
         final List<Part> ps = parts(f.left * z, f.top * z, w, h, z);
         final Doc d = doc;
@@ -578,6 +592,7 @@ final class PdfView extends View {
             final Bitmap b = r;
             main.post(() -> {
                 if (b != null) {
+                    b.setHasAlpha(false);
                     Canvas c = new Canvas(b);
                     for (Part p : ps) { c.save(); c.clipRect(p.clip); c.translate(p.x, p.y); c.scale(p.sx, p.sy); paint(c, p.page); c.restore(); }
                 }

@@ -17,15 +17,15 @@ public class CoreTest {
         ByteArrayOutputStream o = new ByteArrayOutputStream(); w.setOutput(new MemoryCacheImageOutputStream(o)); w.write(null, new IIOImage(i, null, null), p); w.dispose(); return o.toByteArray();
     }
     static final Pdf.Codec CODEC = new Pdf.Codec() {
-        public Object[] jpeg(byte[] j, int w, int h, int max) {
+        public byte[] jpeg(byte[] j, int nw, int nh) {
             try {
                 BufferedImage s = ImageIO.read(new ByteArrayInputStream(j)); if (s == null) return null;
-                double k = Math.min(1, max / (double) Math.max(w, h)); int nw = Math.max(1, (int) (w * k)), nh = Math.max(1, (int) (h * k));
                 BufferedImage d = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB); Graphics2D g = d.createGraphics();
                 g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR); g.drawImage(s, 0, 0, nw, nh, null);
-                return new Object[]{jpg(d, .7f), nw, nh};
+                return jpg(d, .7f);
             } catch (IOException e) { return null; }
         }
+        public Pdf.Raster draw(byte[] pdf, int w, int h) { return null; }
         public byte[] encode(Pdf.Raster r) {
             BufferedImage d = new BufferedImage(r.w, r.h, BufferedImage.TYPE_INT_RGB);
             for (int i = 0; i < r.w * r.h; i++) { int a = r.px[i * r.comps] & 255, b = r.comps == 1 ? a : r.px[i * 3 + 1] & 255, c = r.comps == 1 ? a : r.px[i * 3 + 2] & 255; d.setRGB(i % r.w, i / r.w, a << 16 | b << 8 | c); }
@@ -40,13 +40,28 @@ public class CoreTest {
                     Pdf p = open(f.getPath());
                     try (OutputStream o = new BufferedOutputStream(new FileOutputStream(a[2] + "/" + f.getName()))) { p.save(o, null); }
                     p = open(f.getPath());
-                    try (OutputStream o = new BufferedOutputStream(new FileOutputStream(a[3] + "/" + f.getName()))) { p.save(o, 100, CODEC, null); }
+                    try (OutputStream o = new BufferedOutputStream(new FileOutputStream(a[3] + "/" + f.getName()))) { p.save(o, 100, p.images(null), CODEC, null); }
                     r = "ok " + p.pages().size();
                 } catch (Pdf.EncryptedException e) { r = "encrypted"; } catch (Throwable e) { r = "FAIL " + e + " @ " + (e.getStackTrace().length > 0 ? e.getStackTrace()[0] : ""); new File(a[2] + "/" + f.getName()).delete(); }
                 System.out.println(f.getName() + "\t" + r);
             }
             return;
         }
+        if (a[0].equals("lines")) {   // lines dir points.tsv outDir: for each file, page, x, y: read the phrase there, then erase it
+            java.util.Map<String, java.util.List<String[]>> by = new java.util.TreeMap<>();
+            for (String l : Files.readAllLines(Paths.get(a[2]))) { String[] f = l.split("\t"); by.computeIfAbsent(f[0], k -> new java.util.ArrayList<>()).add(f); }
+            for (String f : by.keySet()) try {
+                Pdf q = open(a[1] + "/" + f);
+                for (String[] t : by.get(f)) {
+                    com.litpdf.core.Content.Line l = q.content(Integer.parseInt(t[1]), true).lineAt(Double.parseDouble(t[2]), Double.parseDouble(t[3]), 1);
+                    if (l == null) { System.out.println(f + "\t" + t[1] + "\tNONE"); continue; }
+                    System.out.println(f + "\t" + t[1] + "\t" + l.text.replace('\t', ' ') + "\t" + (l.clean ? 1 : 0) + "\t" + (l.readable ? 1 : 0) + "\t" + l.box[0] + "," + l.box[1] + "," + l.box[2] + "," + l.box[3] + "\t" + l.size + "\t" + l.angle + "\t" + l.font);
+                    if (l.clean) { q.erase(Integer.parseInt(t[1]), l.ids); try (OutputStream o = new BufferedOutputStream(new FileOutputStream(a[3] + "/" + f))) { q.save(o, null); } }
+                }
+            } catch (Throwable e) { System.out.println(f + "\t0\tFAIL " + e); }
+            return;
+        }
+        if (a[0].equals("info")) { Pdf q = open(a[1]); java.util.List<Pdf.Image> l = q.images(null); long s = 0; for (Pdf.Image i : l) { System.out.printf("%dx%d %.0f dpi %d -> %d%n", i.w, i.h, i.dpi, i.bytes, q.shrunk(i, 100, CODEC)); s += q.shrunk(i, 100, CODEC); } System.out.println("estimate " + (q.rest(l, null) + s)); return; }
         Pdf p = open(a[1]);
         try (OutputStream o = new BufferedOutputStream(new FileOutputStream(a[2]))) {
             switch (a[0]) {
