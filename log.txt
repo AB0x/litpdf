@@ -1,0 +1,10 @@
+push retry Photos.pdf adb: error: failed to copy 'samples/Photos.pdf' to '/sdcard/Documents/Photos.pdf': remote couldn't create file: Operation not permitted
+samples/Photos.pdf: 1 file pushed, 0 skipped. 66.3 MB/s (13450742 bytes in 0.194s)
+
+Performing Streamed Install
+Success
+
+APK 226960
+MISSING Wait | on screen: ['At a glance', 'Sat, Dec 26', 'Gmail', 'Photos', 'YouTube', 'Home', 'Phone', 'Messages', 'Chrome', 'litPDF', 'Google search', 'Google app', 'Voice search', 'Google Lens']
+== copy part
+DONE
